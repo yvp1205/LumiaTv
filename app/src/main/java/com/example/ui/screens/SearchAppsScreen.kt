@@ -41,26 +41,22 @@ fun SearchAppsScreen(
     onQueryChange: (String) -> Unit,
     onLaunchApp: (String) -> Unit,
     onOpenMenu: (String) -> Unit,
-    onAppFocused: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val horizontalPadding = if (isCompactWidth) 24.dp else 48.dp
-    val pinnedSet = remember(uiState.preferences.pinnedPackages) {
-        uiState.preferences.pinnedPackages.toSet()
-    }
-    val results = remember(uiState.visibleApps, uiState.searchQuery) {
+    val horizontalPadding = if (isCompactWidth) 24.dp else 44.dp
+    val gridColumns = uiState.preferences.gridColumns.coerceIn(4, 8)
+
+    val results = remember(uiState.allVisibleAppsAZ, uiState.searchQuery) {
         val q = uiState.searchQuery.trim()
         if (q.isEmpty()) {
-            uiState.visibleApps
+            uiState.allVisibleAppsAZ
         } else {
-            uiState.visibleApps.filter {
+            uiState.allVisibleAppsAZ.filter {
                 it.label.contains(q, ignoreCase = true) ||
                     it.packageName.contains(q, ignoreCase = true)
             }
         }
     }
-
-    val minTileSize = if (isCompactWidth) 170.dp else 210.dp
 
     Column(
         modifier = modifier
@@ -148,14 +144,14 @@ fun SearchAppsScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = minTileSize),
+                columns = GridCells.Fixed(gridColumns),
                 contentPadding = PaddingValues(
                     start = horizontalPadding,
                     end = horizontalPadding,
                     top = 20.dp,
                     bottom = 48.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -165,12 +161,10 @@ fun SearchAppsScreen(
                 ) { app ->
                     TvAppTile(
                         app = app,
-                        isPinned = app.packageName in pinnedSet,
                         showLabel = uiState.preferences.showAppLabels,
                         compact = uiState.preferences.compactTiles,
                         onLaunch = { onLaunchApp(app.packageName) },
                         onOpenMenu = { onOpenMenu(app.packageName) },
-                        onFocused = { onAppFocused(app.packageName) },
                     )
                 }
             }

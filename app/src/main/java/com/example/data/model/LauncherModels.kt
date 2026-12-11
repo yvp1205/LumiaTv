@@ -2,25 +2,14 @@ package com.example.data.model
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 
-enum class AppCategory(
-    @StringRes val labelRes: Int,
-    val icon: ImageVector,
-) {
-    STREAMING(R.string.category_streaming, Icons.Rounded.LiveTv),
-    GAMES(R.string.category_games, Icons.Rounded.SportsEsports),
-    MUSIC(R.string.category_music, Icons.Rounded.MusicNote),
-    TOOLS(R.string.category_tools, Icons.Rounded.Build),
-}
+const val MAX_DOCK_CARDS = 6
+const val MIN_GRID_COLUMNS = 4
+const val MAX_GRID_COLUMNS = 8
+const val DEFAULT_GRID_COLUMNS = 6
 
 enum class BackdropTheme(
     val id: String,
@@ -38,9 +27,19 @@ enum class BackdropTheme(
     }
 }
 
+enum class WallpaperSource(val id: String) {
+    BUILTIN("builtin"),
+    CUSTOM_IMAGE("custom_image"),
+    REMOTE_URL("remote_url"),
+    PLUGIN("plugin");
+
+    companion object {
+        fun fromId(id: String?): WallpaperSource = entries.firstOrNull { it.id == id } ?: BUILTIN
+    }
+}
+
 enum class LauncherTab(@StringRes val labelRes: Int) {
     HOME(R.string.nav_home),
-    APPS(R.string.nav_apps),
     SEARCH(R.string.nav_search),
     CUSTOMIZE(R.string.nav_customize),
 }
@@ -55,7 +54,6 @@ enum class NetworkStatus {
 data class InstalledApp(
     val packageName: String,
     val label: String,
-    val category: AppCategory,
     val isTvApp: Boolean,
     val isSystemApp: Boolean,
     val iconBitmap: ImageBitmap?,
@@ -63,17 +61,33 @@ data class InstalledApp(
     val accentColor: Color,
 )
 
+data class WallpaperPluginInfo(
+    val packageName: String,
+    val serviceName: String,
+    val displayName: String,
+    val settingsActivity: String?,
+    val iconBitmap: ImageBitmap?,
+)
+
+data class TvInputSource(
+    val id: String,
+    val label: String,
+    val state: Int,
+    val isConnected: Boolean,
+)
+
 data class LauncherPreferences(
-    val pinnedPackages: List<String> = emptyList(),
-    val recentPackages: List<String> = emptyList(),
+    val dockPackages: List<String> = emptyList(),
     val hiddenPackages: Set<String> = emptySet(),
-    val customCategories: Map<String, AppCategory> = emptyMap(),
+    val gridColumns: Int = DEFAULT_GRID_COLUMNS,
+    val wallpaperSource: WallpaperSource = WallpaperSource.BUILTIN,
     val selectedBackdrop: BackdropTheme = BackdropTheme.AURORA,
+    val customImagePath: String? = null,
+    val remoteWallpaperUrl: String = "",
+    val selectedPluginPackage: String? = null,
     val backdropDimming: Float = 0.45f,
     val use24HourClock: Boolean = false,
-    val showRecentRow: Boolean = true,
-    val groupByCategory: Boolean = true,
     val showAppLabels: Boolean = true,
     val compactTiles: Boolean = false,
-    val hasInitializedPins: Boolean = false,
+    val hasInitializedDock: Boolean = false,
 )

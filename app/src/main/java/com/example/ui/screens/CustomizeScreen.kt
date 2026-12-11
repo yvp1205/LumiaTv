@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,22 +27,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -59,30 +72,55 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.BackdropTheme
 import com.example.data.model.InstalledApp
+import com.example.data.model.MAX_GRID_COLUMNS
+import com.example.data.model.MIN_GRID_COLUMNS
+import com.example.data.model.WallpaperPluginInfo
+import com.example.data.model.WallpaperSource
 import com.example.ui.viewmodel.LauncherUiState
+import java.io.File
 import kotlin.math.roundToInt
 
 @Composable
 fun CustomizeScreen(
     uiState: LauncherUiState,
     isCompactWidth: Boolean,
+    onSelectWallpaperSource: (WallpaperSource) -> Unit,
     onSelectBackdrop: (BackdropTheme) -> Unit,
+    onPickCustomImage: (Uri) -> Unit,
+    onApplyRemoteUrl: (String) -> Unit,
+    onSelectPlugin: (WallpaperPluginInfo) -> Unit,
+    onOpenPluginSettings: (WallpaperPluginInfo) -> Unit,
+    onRefreshPlugins: () -> Unit,
     onBackdropDimmingChange: (Float) -> Unit,
+    onGridColumnsChange: (Int) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit,
-    onToggleShowRecent: (Boolean) -> Unit,
-    onToggleGroupByCategory: (Boolean) -> Unit,
     onToggleShowLabels: (Boolean) -> Unit,
     onToggleCompactTiles: (Boolean) -> Unit,
     onUnhideApp: (String) -> Unit,
     onOpenSystemSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val horizontalPadding = if (isCompactWidth) 24.dp else 48.dp
+    val horizontalPadding = if (isCompactWidth) 24.dp else 44.dp
     val prefs = uiState.preferences
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                onPickCustomImage(uri)
+            }
+        },
+    )
+
+    var remoteUrlDraft by remember(prefs.remoteWallpaperUrl) {
+        mutableStateOf(prefs.remoteWallpaperUrl)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -94,26 +132,240 @@ fun CustomizeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        // Wallpaper Selector
+        // Wallpaper & Third-Party Plugins Section
         item(key = "wallpaper_section") {
             SectionContainer(
                 title = stringResource(R.string.settings_wallpaper_title),
                 icon = Icons.Rounded.Palette,
             ) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(BackdropTheme.entries, key = { it.id }) { theme ->
-                        BackdropPreviewCard(
-                            theme = theme,
-                            selected = prefs.selectedBackdrop == theme,
-                            onClick = { onSelectBackdrop(theme) },
-                        )
+                    WallpaperSourceChip(
+                        label = stringResource(R.string.wallpaper_source_builtin),
+                        icon = Icons.Rounded.Palette,
+                        selected = prefs.wallpaperSource == WallpaperSource.BUILTIN,
+                        onClick = { onSelectWallpaperSource(WallpaperSource.BUILTIN) },
+                        modifier = Modifier.testTag("wp_source_builtin"),
+                    )
+                    WallpaperSourceChip(
+                        label = stringResource(R.string.wallpaper_source_custom_image),
+                        icon = Icons.Rounded.Image,
+                        selected = prefs.wallpaperSource == WallpaperSource.CUSTOM_IMAGE,
+                        onClick = { onSelectWallpaperSource(WallpaperSource.CUSTOM_IMAGE) },
+                        modifier = Modifier.testTag("wp_source_custom"),
+                    )
+                    WallpaperSourceChip(
+                        label = stringResource(R.string.wallpaper_source_remote_url),
+                        icon = Icons.Rounded.CloudDownload,
+                        selected = prefs.wallpaperSource == WallpaperSource.REMOTE_URL,
+                        onClick = { onSelectWallpaperSource(WallpaperSource.REMOTE_URL) },
+                        modifier = Modifier.testTag("wp_source_remote"),
+                    )
+                    WallpaperSourceChip(
+                        label = stringResource(R.string.wallpaper_source_plugin),
+                        icon = Icons.Rounded.Extension,
+                        selected = prefs.wallpaperSource == WallpaperSource.PLUGIN,
+                        onClick = {
+                            onRefreshPlugins()
+                            onSelectWallpaperSource(WallpaperSource.PLUGIN)
+                        },
+                        modifier = Modifier.testTag("wp_source_plugin"),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                when (prefs.wallpaperSource) {
+                    WallpaperSource.BUILTIN -> {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                        ) {
+                            items(BackdropTheme.entries, key = { it.id }) { theme ->
+                                BackdropPreviewCard(
+                                    theme = theme,
+                                    selected = prefs.selectedBackdrop == theme,
+                                    onClick = { onSelectBackdrop(theme) },
+                                )
+                            }
+                        }
+                    }
+
+                    WallpaperSource.CUSTOM_IMAGE -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            if (!prefs.customImagePath.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = File(prefs.customImagePath),
+                                    contentDescription = "Selected custom wallpaper",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(160.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(12.dp),
+                                        ),
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        )
+                                    )
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("pick_custom_wallpaper_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.wallpaper_pick_image))
+                            }
+                        }
+                    }
+
+                    WallpaperSource.REMOTE_URL -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedTextField(
+                                value = remoteUrlDraft,
+                                onValueChange = { remoteUrlDraft = it },
+                                singleLine = true,
+                                label = { Text(stringResource(R.string.wallpaper_url_hint)) },
+                                placeholder = { Text("http://192.168.1.50:8080/api/backdrop") },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("remote_wallpaper_url_input"),
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = { onApplyRemoteUrl(remoteUrlDraft) },
+                                    enabled = remoteUrlDraft.isNotBlank() && !uiState.isResolvingWallpaper,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("apply_remote_wallpaper_button"),
+                                ) {
+                                    if (uiState.isResolvingWallpaper) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CloudDownload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.wallpaper_url_apply))
+                                }
+
+                                if (prefs.remoteWallpaperUrl.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { onApplyRemoteUrl(prefs.remoteWallpaperUrl) },
+                                        enabled = !uiState.isResolvingWallpaper,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("refresh_remote_wallpaper_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.wallpaper_url_refresh))
+                                    }
+                                }
+                            }
+
+                            if (!uiState.wallpaperError.isNullOrBlank()) {
+                                Text(
+                                    text = uiState.wallpaperError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+
+                    WallpaperSource.PLUGIN -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Projectivy Wallpaper Provider Plugins",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                OutlinedButton(
+                                    onClick = onRefreshPlugins,
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .testTag("scan_plugins_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Scan")
+                                }
+                            }
+
+                            if (uiState.wallpaperPlugins.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.wallpaper_plugin_none),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            } else {
+                                uiState.wallpaperPlugins.forEach { plugin ->
+                                    WallpaperPluginRow(
+                                        plugin = plugin,
+                                        isSelected = prefs.selectedPluginPackage == plugin.packageName,
+                                        onSelect = { onSelectPlugin(plugin) },
+                                        onOpenSettings = { onOpenPluginSettings(plugin) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Column {
                     Row(
@@ -141,30 +393,60 @@ fun CustomizeScreen(
             }
         }
 
-        // Layout & Display Toggles
+        // Dock & Grid Layout (including 4-8 cards per row)
         item(key = "layout_prefs_section") {
             SectionContainer(
                 title = stringResource(R.string.settings_layout_title),
                 icon = Icons.Rounded.Tune,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Cards per row (4 to 8)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewColumn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.pref_grid_columns),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            for (count in MIN_GRID_COLUMNS..MAX_GRID_COLUMNS) {
+                                GridColumnCountChip(
+                                    count = count,
+                                    selected = prefs.gridColumns == count,
+                                    onClick = { onGridColumnsChange(count) },
+                                )
+                            }
+                        }
+                    }
+
                     PreferenceToggleRow(
                         label = stringResource(R.string.pref_24h_clock),
                         checked = prefs.use24HourClock,
                         onCheckedChange = onToggle24HourClock,
                         modifier = Modifier.testTag("toggle_24h_clock"),
-                    )
-                    PreferenceToggleRow(
-                        label = stringResource(R.string.pref_show_recent),
-                        checked = prefs.showRecentRow,
-                        onCheckedChange = onToggleShowRecent,
-                        modifier = Modifier.testTag("toggle_show_recent"),
-                    )
-                    PreferenceToggleRow(
-                        label = stringResource(R.string.pref_show_categories),
-                        checked = prefs.groupByCategory,
-                        onCheckedChange = onToggleGroupByCategory,
-                        modifier = Modifier.testTag("toggle_group_categories"),
                     )
                     PreferenceToggleRow(
                         label = stringResource(R.string.pref_show_labels),
@@ -224,7 +506,7 @@ fun CustomizeScreen(
             }
         }
 
-        // Hidden Apps Manager
+        // Hidden Apps
         if (uiState.hiddenApps.isNotEmpty()) {
             item(key = "hidden_apps_section") {
                 SectionContainer(
@@ -241,6 +523,179 @@ fun CustomizeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WallpaperSourceChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = CircleShape,
+        color = when {
+            isFocused -> Color.White
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        border = BorderStroke(
+            width = if (isFocused || selected) 1.5.dp else 1.dp,
+            color = when {
+                isFocused -> Color.White
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = modifier
+            .height(44.dp)
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            val fg = when {
+                isFocused -> Color(0xFF07090F)
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = fg,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GridColumnCountChip(
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = when {
+            isFocused -> Color.White
+            selected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isFocused || selected) 2.dp else 1.dp,
+            color = when {
+                isFocused -> Color.White
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = Modifier
+            .size(width = 62.dp, height = 48.dp)
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .testTag("grid_columns_$count"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            val fg = when {
+                isFocused -> Color(0xFF07090F)
+                selected -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WallpaperPluginRow(
+    plugin: WallpaperPluginInfo,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .border(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (plugin.iconBitmap != null) {
+            Image(
+                bitmap = plugin.iconBitmap,
+                contentDescription = plugin.displayName,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Extension,
+                contentDescription = plugin.displayName,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(32.dp),
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = plugin.displayName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = plugin.packageName,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.height(48.dp),
+        ) {
+            Text(stringResource(R.string.wallpaper_plugin_open_settings))
+        }
+
+        Button(
+            onClick = onSelect,
+            modifier = Modifier.height(48.dp),
+        ) {
+            Text(
+                stringResource(
+                    if (isSelected) R.string.wallpaper_plugin_active
+                    else R.string.wallpaper_plugin_use
+                )
+            )
         }
     }
 }

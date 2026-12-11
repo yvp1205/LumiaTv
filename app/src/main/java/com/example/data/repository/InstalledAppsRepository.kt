@@ -18,9 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import com.example.data.model.AppCategory
 import com.example.data.model.InstalledApp
 import com.example.data.model.NetworkStatus
 import kotlinx.coroutines.Dispatchers
@@ -72,19 +70,17 @@ class InstalledAppsRepository(private val context: Context) {
             val accentColor = iconBitmap?.extractAccentColor(pkg) ?: fallbackAccent(pkg)
 
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val category = inferCategory(appInfo, pkg, label)
 
             InstalledApp(
                 packageName = pkg,
                 label = label,
-                category = category,
                 isTvApp = isTvApp,
                 isSystemApp = isSystem,
                 iconBitmap = iconBitmap?.asImageBitmap(),
                 bannerBitmap = bannerBitmap?.asImageBitmap(),
                 accentColor = accentColor,
             )
-        }.sortedWith(compareByDescending<InstalledApp> { it.isTvApp }.thenBy { it.label.lowercase() })
+        }.sortedBy { it.label.lowercase() }
     }
 
     fun packageChangesFlow(): Flow<Unit> = callbackFlow {
@@ -227,41 +223,6 @@ class InstalledAppsRepository(private val context: Context) {
             @Suppress("DEPRECATION")
             packageManager.queryIntentActivities(intent, 0)
         }
-
-    private fun inferCategory(
-        appInfo: ApplicationInfo,
-        pkg: String,
-        label: String,
-    ): AppCategory {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            when (appInfo.category) {
-                ApplicationInfo.CATEGORY_VIDEO -> return AppCategory.STREAMING
-                ApplicationInfo.CATEGORY_GAME -> return AppCategory.GAMES
-                ApplicationInfo.CATEGORY_AUDIO -> return AppCategory.MUSIC
-            }
-        }
-        val lower = "$pkg ${label.lowercase()}"
-        return when {
-            listOf(
-                "youtube", "netflix", "disney", "hulu", "prime", "amazon.avod",
-                "plex", "kodi", "jellyfin", "emby", "twitch", "vlc", "video",
-                "tv", "stream", "hbo", "max", "peacock", "paramount", "crunchyroll",
-                "tubi", "pluto", "mubi", "vimeo",
-            ).any { lower.contains(it) } -> AppCategory.STREAMING
-
-            listOf(
-                "spotify", "music", "tidal", "pandora", "deezer", "soundcloud",
-                "podcast", "radio", "audio", "tunein", "bandcamp", "ytmusic",
-            ).any { lower.contains(it) } -> AppCategory.MUSIC
-
-            listOf(
-                "game", "play.games", "retroarch", "steam", "nvidia.geforce",
-                "xbox", "playstation", "arcade", "emulator", "minecraft", "roblox",
-            ).any { lower.contains(it) } -> AppCategory.GAMES
-
-            else -> AppCategory.TOOLS
-        }
-    }
 
     private fun Drawable.toScaledBitmap(maxWidth: Int, maxHeight: Int): Bitmap? {
         if (this is BitmapDrawable && bitmap != null && !bitmap.isRecycled) {

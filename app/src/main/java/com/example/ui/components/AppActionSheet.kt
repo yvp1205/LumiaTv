@@ -4,8 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,20 +54,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
-import com.example.data.model.AppCategory
 import com.example.data.model.InstalledApp
+import com.example.data.model.MAX_DOCK_CARDS
 
 @Composable
 fun AppActionDialog(
     app: InstalledApp,
-    isPinned: Boolean,
-    pinnedIndex: Int,
-    pinnedCount: Int,
+    isInDock: Boolean,
+    dockIndex: Int,
+    dockCount: Int,
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
-    onTogglePin: () -> Unit,
-    onMovePinned: (Int) -> Unit,
-    onSetCategory: (AppCategory) -> Unit,
+    onToggleDockPin: () -> Unit,
+    onMoveInDock: (Int) -> Unit,
     onHide: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit,
@@ -81,7 +78,7 @@ fun AppActionDialog(
             tonalElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 500.dp)
                 .border(
                     1.dp,
                     MaterialTheme.colorScheme.outlineVariant,
@@ -92,9 +89,8 @@ fun AppActionDialog(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -103,7 +99,7 @@ fun AppActionDialog(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(54.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (app.iconBitmap != null) {
@@ -111,7 +107,7 @@ fun AppActionDialog(
                                     bitmap = app.iconBitmap,
                                     contentDescription = app.label,
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(42.dp)
                                         .clip(RoundedCornerShape(10.dp)),
                                     contentScale = ContentScale.Fit,
                                 )
@@ -155,7 +151,6 @@ fun AppActionDialog(
                     }
                 }
 
-                // Primary Launch + Pin buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -180,13 +175,13 @@ fun AppActionDialog(
                     }
 
                     OutlinedButton(
-                        onClick = onTogglePin,
+                        onClick = onToggleDockPin,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                             .testTag("action_toggle_pin"),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isPinned) {
+                            contentColor = if (isInDock) {
                                 MaterialTheme.colorScheme.secondary
                             } else {
                                 MaterialTheme.colorScheme.primary
@@ -194,14 +189,18 @@ fun AppActionDialog(
                         ),
                     ) {
                         Icon(
-                            imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            imageVector = if (isInDock) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
                             text = stringResource(
-                                if (isPinned) R.string.action_unpin else R.string.action_pin
+                                when {
+                                    isInDock -> R.string.action_unpin
+                                    dockCount >= MAX_DOCK_CARDS -> R.string.action_replace_dock
+                                    else -> R.string.action_pin
+                                }
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -209,15 +208,14 @@ fun AppActionDialog(
                     }
                 }
 
-                // Reorder row when pinned
-                if (isPinned && pinnedCount > 1) {
+                if (isInDock && dockCount > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
-                            onClick = { onMovePinned(-1) },
-                            enabled = pinnedIndex > 0,
+                            onClick = { onMoveInDock(-1) },
+                            enabled = dockIndex > 0,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -232,8 +230,8 @@ fun AppActionDialog(
                             Text(stringResource(R.string.action_move_left))
                         }
                         OutlinedButton(
-                            onClick = { onMovePinned(1) },
-                            enabled = pinnedIndex in 0 until (pinnedCount - 1),
+                            onClick = { onMoveInDock(1) },
+                            enabled = dockIndex in 0 until (dockCount - 1),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -250,35 +248,8 @@ fun AppActionDialog(
                     }
                 }
 
-                // Category assignment pills
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.action_set_category),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AppCategory.entries.forEach { category ->
-                            val selected = app.category == category
-                            CategoryOptionChip(
-                                label = stringResource(category.labelRes),
-                                icon = category.icon,
-                                selected = selected,
-                                onClick = { onSetCategory(category) },
-                                modifier = Modifier.testTag("action_cat_${category.name.lowercase()}"),
-                            )
-                        }
-                    }
-                }
-
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                // Utility actions
                 ActionMenuRow(
                     icon = Icons.Rounded.Info,
                     label = stringResource(R.string.action_app_info),
@@ -301,56 +272,6 @@ fun AppActionDialog(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CategoryOptionChip(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = androidx.compose.foundation.BorderStroke(
-            width = if (isFocused || selected) 1.5.dp else 1.dp,
-            color = when {
-                isFocused -> MaterialTheme.colorScheme.primary
-                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
-        modifier = modifier
-            .height(44.dp)
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
         }
     }
 }

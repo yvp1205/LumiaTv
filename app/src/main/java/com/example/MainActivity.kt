@@ -31,16 +31,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.example.data.model.LauncherTab
+import com.example.data.model.WallpaperSource
 import com.example.ui.components.AppActionDialog
 import com.example.ui.components.TopAmbientBar
-import com.example.ui.screens.AllAppsScreen
+import com.example.ui.components.TvInputsDialog
 import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.screens.SearchAppsScreen
 import com.example.ui.theme.LuminaTvTheme
 import com.example.ui.viewmodel.LauncherUiState
 import com.example.ui.viewmodel.LauncherViewModel
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,6 +59,8 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_RESUME) {
                         viewModel.refreshDefaultHomeStatus()
                         viewModel.refreshApps()
+                        viewModel.refreshTvInputs()
+                        viewModel.refreshWallpaperPlugins()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -87,43 +92,42 @@ private fun LuminaLauncherRoot(
             .background(MaterialTheme.colorScheme.background),
     ) {
         val isCompactWidth = maxWidth < 680.dp
+        val prefs = uiState.preferences
 
-        // Full-bleed ambient cinema backdrop with smooth crossfade
-        Crossfade(
-            targetState = uiState.preferences.selectedBackdrop,
-            label = "backdropCrossfade",
-        ) { backdrop ->
-            Image(
-                painter = painterResource(id = backdrop.drawableRes),
+        // Background layer: Built-in theme, custom local image, or third-party remote URL
+        Image(
+            painter = painterResource(id = prefs.selectedBackdrop.drawableRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (prefs.wallpaperSource == WallpaperSource.CUSTOM_IMAGE && !prefs.customImagePath.isNullOrBlank()) {
+            AsyncImage(
+                model = File(prefs.customImagePath),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (prefs.wallpaperSource == WallpaperSource.REMOTE_URL && !uiState.resolvedRemoteBackdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = uiState.resolvedRemoteBackdropUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // Configurable Google TV-style cinema scrim for crisp 10-foot contrast
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFF07090F).copy(
-                                alpha = (uiState.preferences.backdropDimming + 0.35f).coerceAtMost(0.92f)
-                            ),
-                            Color(0xFF07090F).copy(alpha = uiState.preferences.backdropDimming),
-                            Color(0xFF07090F).copy(
-                                alpha = (uiState.preferences.backdropDimming - 0.1f).coerceAtLeast(0.15f)
-                            ),
-                        )
-                    )
-                )
-                .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.25f),
-                            Color.Transparent,
-                            Color(0xFF07090F).copy(alpha = 0.72f),
+                            Color(0xFF07090F).copy(alpha = prefs.backdropDimming),
+                            Color(0xFF07090F).copy(
+                                alpha = (prefs.backdropDimming + 0.25f).coerceAtMost(0.92f)
+                            ),
                         )
                     )
                 ),
@@ -137,9 +141,10 @@ private fun LuminaLauncherRoot(
             TopAmbientBar(
                 activeTab = uiState.activeTab,
                 networkStatus = uiState.networkStatus,
-                use24HourClock = uiState.preferences.use24HourClock,
+                use24HourClock = prefs.use24HourClock,
                 isCompactWidth = isCompactWidth,
                 onSelectTab = viewModel::selectTab,
+                onOpenInputs = viewModel::openInputsDialog,
                 onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
             )
 
@@ -154,21 +159,6 @@ private fun LuminaLauncherRoot(
                         isCompactWidth = isCompactWidth,
                         onLaunchApp = viewModel::launchApp,
                         onOpenMenu = viewModel::openActionMenu,
-                        onAppFocused = viewModel::onAppFocused,
-                        onBrowseAllApps = { viewModel.selectTab(LauncherTab.APPS) },
-                        onSetDefaultHome = {
-                            viewModel.openSystemSettings(Settings.ACTION_HOME_SETTINGS)
-                        },
-                    )
-
-                    LauncherTab.APPS -> AllAppsScreen(
-                        uiState = uiState,
-                        isCompactWidth = isCompactWidth,
-                        onSelectCategory = viewModel::selectCategoryFilter,
-                        onRefreshApps = viewModel::refreshApps,
-                        onLaunchApp = viewModel::launchApp,
-                        onOpenMenu = viewModel::openActionMenu,
-                        onAppFocused = viewModel::onAppFocused,
                     )
 
                     LauncherTab.SEARCH -> SearchAppsScreen(
@@ -177,17 +167,21 @@ private fun LuminaLauncherRoot(
                         onQueryChange = viewModel::updateSearchQuery,
                         onLaunchApp = viewModel::launchApp,
                         onOpenMenu = viewModel::openActionMenu,
-                        onAppFocused = viewModel::onAppFocused,
                     )
 
                     LauncherTab.CUSTOMIZE -> CustomizeScreen(
                         uiState = uiState,
                         isCompactWidth = isCompactWidth,
+                        onSelectWallpaperSource = viewModel::setWallpaperSource,
                         onSelectBackdrop = viewModel::selectBackdrop,
+                        onPickCustomImage = viewModel::saveCustomLocalWallpaper,
+                        onApplyRemoteUrl = viewModel::applyRemoteWallpaperUrl,
+                        onSelectPlugin = viewModel::selectWallpaperPlugin,
+                        onOpenPluginSettings = viewModel::openPluginSettings,
+                        onRefreshPlugins = viewModel::refreshWallpaperPlugins,
                         onBackdropDimmingChange = viewModel::setBackdropDimming,
+                        onGridColumnsChange = viewModel::setGridColumns,
                         onToggle24HourClock = viewModel::setUse24HourClock,
-                        onToggleShowRecent = viewModel::setShowRecentRow,
-                        onToggleGroupByCategory = viewModel::setGroupByCategory,
                         onToggleShowLabels = viewModel::setShowAppLabels,
                         onToggleCompactTiles = viewModel::setCompactTiles,
                         onUnhideApp = { pkg -> viewModel.setHidden(pkg, hidden = false) },
@@ -199,21 +193,30 @@ private fun LuminaLauncherRoot(
 
         val menuApp = uiState.actionMenuApp
         if (menuApp != null) {
-            val pinnedList = uiState.preferences.pinnedPackages
-            val pinnedIndex = pinnedList.indexOf(menuApp.packageName)
+            val dockList = prefs.dockPackages
+            val dockIndex = dockList.indexOf(menuApp.packageName)
             AppActionDialog(
                 app = menuApp,
-                isPinned = pinnedIndex != -1,
-                pinnedIndex = pinnedIndex,
-                pinnedCount = pinnedList.size,
+                isInDock = dockIndex != -1,
+                dockIndex = dockIndex,
+                dockCount = dockList.size,
                 onDismiss = viewModel::dismissActionMenu,
                 onLaunch = { viewModel.launchApp(menuApp.packageName) },
-                onTogglePin = { viewModel.togglePin(menuApp.packageName) },
-                onMovePinned = { delta -> viewModel.movePinned(menuApp.packageName, delta) },
-                onSetCategory = { category -> viewModel.setAppCategory(menuApp.packageName, category) },
+                onToggleDockPin = { viewModel.toggleDockPin(menuApp.packageName) },
+                onMoveInDock = { delta -> viewModel.moveDockApp(menuApp.packageName, delta) },
                 onHide = { viewModel.setHidden(menuApp.packageName, hidden = true) },
                 onAppInfo = { viewModel.openAppInfo(menuApp.packageName) },
                 onUninstall = { viewModel.requestUninstall(menuApp.packageName) },
+            )
+        }
+
+        if (uiState.showInputsDialog) {
+            TvInputsDialog(
+                inputs = uiState.tvInputs,
+                onDismiss = viewModel::dismissInputsDialog,
+                onSelectInput = viewModel::launchTvInput,
+                onRefreshInputs = viewModel::refreshTvInputs,
+                onOpenSystemAction = viewModel::openSystemSettings,
             )
         }
     }

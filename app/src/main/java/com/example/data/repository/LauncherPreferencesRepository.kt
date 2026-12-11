@@ -4,12 +4,17 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.data.model.AppCategory
 import com.example.data.model.BackdropTheme
+import com.example.data.model.DEFAULT_GRID_COLUMNS
 import com.example.data.model.LauncherPreferences
+import com.example.data.model.MAX_DOCK_CARDS
+import com.example.data.model.MAX_GRID_COLUMNS
+import com.example.data.model.MIN_GRID_COLUMNS
+import com.example.data.model.WallpaperSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -18,81 +23,77 @@ private val Context.launcherDataStore by preferencesDataStore(name = "lumina_tv_
 class LauncherPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val PINNED_ORDERED = stringPreferencesKey("pinned_ordered")
-        val RECENT_ORDERED = stringPreferencesKey("recent_ordered")
+        val DOCK_ORDERED = stringPreferencesKey("pinned_ordered")
         val HIDDEN_SET = stringSetPreferencesKey("hidden_set")
-        val CUSTOM_CATEGORIES = stringPreferencesKey("custom_categories")
+        val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val WALLPAPER_SOURCE = stringPreferencesKey("wallpaper_source")
         val BACKDROP_ID = stringPreferencesKey("backdrop_id")
+        val CUSTOM_IMAGE_PATH = stringPreferencesKey("custom_image_path")
+        val REMOTE_WALLPAPER_URL = stringPreferencesKey("remote_wallpaper_url")
+        val SELECTED_PLUGIN_PKG = stringPreferencesKey("selected_plugin_pkg")
         val BACKDROP_DIMMING = floatPreferencesKey("backdrop_dimming")
         val USE_24H_CLOCK = booleanPreferencesKey("use_24h_clock")
-        val SHOW_RECENT_ROW = booleanPreferencesKey("show_recent_row")
-        val GROUP_BY_CATEGORY = booleanPreferencesKey("group_by_category")
         val SHOW_APP_LABELS = booleanPreferencesKey("show_app_labels")
         val COMPACT_TILES = booleanPreferencesKey("compact_tiles")
-        val HAS_INIT_PINS = booleanPreferencesKey("has_init_pins")
+        val HAS_INIT_DOCK = booleanPreferencesKey("has_init_pins")
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
         LauncherPreferences(
-            pinnedPackages = decodeOrderedList(prefs[Keys.PINNED_ORDERED]),
-            recentPackages = decodeOrderedList(prefs[Keys.RECENT_ORDERED]),
+            dockPackages = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).take(MAX_DOCK_CARDS),
             hiddenPackages = prefs[Keys.HIDDEN_SET] ?: emptySet(),
-            customCategories = decodeCategoryMap(prefs[Keys.CUSTOM_CATEGORIES]),
+            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS)
+                .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS),
+            wallpaperSource = WallpaperSource.fromId(prefs[Keys.WALLPAPER_SOURCE]),
             selectedBackdrop = BackdropTheme.fromId(prefs[Keys.BACKDROP_ID]),
+            customImagePath = prefs[Keys.CUSTOM_IMAGE_PATH],
+            remoteWallpaperUrl = prefs[Keys.REMOTE_WALLPAPER_URL] ?: "",
+            selectedPluginPackage = prefs[Keys.SELECTED_PLUGIN_PKG],
             backdropDimming = (prefs[Keys.BACKDROP_DIMMING] ?: 0.45f).coerceIn(0.15f, 0.85f),
             use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: false,
-            showRecentRow = prefs[Keys.SHOW_RECENT_ROW] ?: true,
-            groupByCategory = prefs[Keys.GROUP_BY_CATEGORY] ?: true,
             showAppLabels = prefs[Keys.SHOW_APP_LABELS] ?: true,
             compactTiles = prefs[Keys.COMPACT_TILES] ?: false,
-            hasInitializedPins = prefs[Keys.HAS_INIT_PINS] ?: false,
+            hasInitializedDock = prefs[Keys.HAS_INIT_DOCK] ?: false,
         )
     }
 
-    suspend fun initializeDefaultPinsIfNeeded(defaultPackages: List<String>) {
+    suspend fun initializeDefaultDockIfNeeded(defaultPackages: List<String>) {
         context.launcherDataStore.edit { prefs ->
-            val initialized = prefs[Keys.HAS_INIT_PINS] ?: false
+            val initialized = prefs[Keys.HAS_INIT_DOCK] ?: false
             if (!initialized) {
-                prefs[Keys.PINNED_ORDERED] = encodeOrderedList(defaultPackages)
-                prefs[Keys.HAS_INIT_PINS] = true
+                prefs[Keys.DOCK_ORDERED] = encodeOrderedList(defaultPackages.take(MAX_DOCK_CARDS))
+                prefs[Keys.HAS_INIT_DOCK] = true
             }
         }
     }
 
-    suspend fun togglePin(packageName: String) {
+    suspend fun toggleDockPin(packageName: String) {
         context.launcherDataStore.edit { prefs ->
-            val current = decodeOrderedList(prefs[Keys.PINNED_ORDERED]).toMutableList()
+            val current = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).toMutableList()
             if (current.contains(packageName)) {
                 current.remove(packageName)
             } else {
+                if (current.size >= MAX_DOCK_CARDS) {
+                    current.removeAt(current.lastIndex)
+                }
                 current.add(packageName)
             }
-            prefs[Keys.PINNED_ORDERED] = encodeOrderedList(current)
-            prefs[Keys.HAS_INIT_PINS] = true
+            prefs[Keys.DOCK_ORDERED] = encodeOrderedList(current.take(MAX_DOCK_CARDS))
+            prefs[Keys.HAS_INIT_DOCK] = true
         }
     }
 
-    suspend fun movePinned(packageName: String, delta: Int) {
+    suspend fun moveDockApp(packageName: String, delta: Int) {
         context.launcherDataStore.edit { prefs ->
-            val current = decodeOrderedList(prefs[Keys.PINNED_ORDERED]).toMutableList()
+            val current = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).take(MAX_DOCK_CARDS).toMutableList()
             val index = current.indexOf(packageName)
             if (index == -1) return@edit
             val target = (index + delta).coerceIn(0, current.lastIndex)
             if (target != index) {
                 current.removeAt(index)
                 current.add(target, packageName)
-                prefs[Keys.PINNED_ORDERED] = encodeOrderedList(current)
+                prefs[Keys.DOCK_ORDERED] = encodeOrderedList(current)
             }
-        }
-    }
-
-    suspend fun recordLaunch(packageName: String) {
-        context.launcherDataStore.edit { prefs ->
-            val current = decodeOrderedList(prefs[Keys.RECENT_ORDERED]).toMutableList()
-            current.remove(packageName)
-            current.add(0, packageName)
-            val trimmed = current.take(10)
-            prefs[Keys.RECENT_ORDERED] = encodeOrderedList(trimmed)
         }
     }
 
@@ -101,9 +102,9 @@ class LauncherPreferencesRepository(private val context: Context) {
             val current = (prefs[Keys.HIDDEN_SET] ?: emptySet()).toMutableSet()
             if (hidden) {
                 current.add(packageName)
-                val pinned = decodeOrderedList(prefs[Keys.PINNED_ORDERED]).toMutableList()
-                if (pinned.remove(packageName)) {
-                    prefs[Keys.PINNED_ORDERED] = encodeOrderedList(pinned)
+                val dock = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).toMutableList()
+                if (dock.remove(packageName)) {
+                    prefs[Keys.DOCK_ORDERED] = encodeOrderedList(dock)
                 }
             } else {
                 current.remove(packageName)
@@ -112,21 +113,43 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setAppCategory(packageName: String, category: AppCategory?) {
+    suspend fun setGridColumns(columns: Int) {
         context.launcherDataStore.edit { prefs ->
-            val current = decodeCategoryMap(prefs[Keys.CUSTOM_CATEGORIES]).toMutableMap()
-            if (category == null) {
-                current.remove(packageName)
-            } else {
-                current[packageName] = category
-            }
-            prefs[Keys.CUSTOM_CATEGORIES] = encodeCategoryMap(current)
+            prefs[Keys.GRID_COLUMNS] = columns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+        }
+    }
+
+    suspend fun setWallpaperSource(source: WallpaperSource) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.WALLPAPER_SOURCE] = source.id
         }
     }
 
     suspend fun setBackdrop(theme: BackdropTheme) {
         context.launcherDataStore.edit { prefs ->
             prefs[Keys.BACKDROP_ID] = theme.id
+            prefs[Keys.WALLPAPER_SOURCE] = WallpaperSource.BUILTIN.id
+        }
+    }
+
+    suspend fun setCustomImagePath(path: String) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_IMAGE_PATH] = path
+            prefs[Keys.WALLPAPER_SOURCE] = WallpaperSource.CUSTOM_IMAGE.id
+        }
+    }
+
+    suspend fun setRemoteWallpaperUrl(url: String) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.REMOTE_WALLPAPER_URL] = url
+            prefs[Keys.WALLPAPER_SOURCE] = WallpaperSource.REMOTE_URL.id
+        }
+    }
+
+    suspend fun setSelectedPlugin(packageName: String) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_PLUGIN_PKG] = packageName
+            prefs[Keys.WALLPAPER_SOURCE] = WallpaperSource.PLUGIN.id
         }
     }
 
@@ -138,14 +161,6 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setUse24HourClock(enabled: Boolean) {
         context.launcherDataStore.edit { prefs -> prefs[Keys.USE_24H_CLOCK] = enabled }
-    }
-
-    suspend fun setShowRecentRow(enabled: Boolean) {
-        context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_RECENT_ROW] = enabled }
-    }
-
-    suspend fun setGroupByCategory(enabled: Boolean) {
-        context.launcherDataStore.edit { prefs -> prefs[Keys.GROUP_BY_CATEGORY] = enabled }
     }
 
     suspend fun setShowAppLabels(enabled: Boolean) {
@@ -161,20 +176,4 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     private fun decodeOrderedList(raw: String?): List<String> =
         if (raw.isNullOrBlank()) emptyList() else raw.split("|").filter { it.isNotBlank() }.distinct()
-
-    private fun encodeCategoryMap(map: Map<String, AppCategory>): String =
-        map.entries.joinToString("|") { "${it.key}=${it.value.name}" }
-
-    private fun decodeCategoryMap(raw: String?): Map<String, AppCategory> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return raw.split("|").mapNotNull { entry ->
-            val parts = entry.split("=")
-            if (parts.size == 2) {
-                val category = runCatching { AppCategory.valueOf(parts[1]) }.getOrNull()
-                if (parts[0].isNotBlank() && category != null) parts[0] to category else null
-            } else {
-                null
-            }
-        }.toMap()
-    }
 }
