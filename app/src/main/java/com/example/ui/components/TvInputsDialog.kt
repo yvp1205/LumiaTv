@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,13 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SettingsInputComponent
 import androidx.compose.material.icons.rounded.SettingsInputHdmi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +55,6 @@ fun TvInputsDialog(
     onDismiss: () -> Unit,
     onSelectInput: (String) -> Unit,
     onRefreshInputs: () -> Unit,
-    onOpenSystemAction: (String) -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -128,10 +126,16 @@ fun TvInputsDialog(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         inputs.forEach { input ->
-                            InputSourceRow(
-                                icon = Icons.Rounded.SettingsInputHdmi,
+                            val icon = when (input.typeLabel) {
+                                "HDMI", "DisplayPort", "DVI" -> Icons.Rounded.SettingsInputHdmi
+                                "Tuner" -> Icons.Rounded.LiveTv
+                                "Component", "Composite", "SCART", "S-Video" -> Icons.Rounded.SettingsInputComponent
+                                else -> Icons.Rounded.Cable
+                            }
+                            PhysicalInputSourceRow(
+                                icon = icon,
                                 title = input.label,
-                                statusText = if (input.isConnected) "Connected" else "Standby",
+                                typeLabel = input.typeLabel,
                                 isConnected = input.isConnected,
                                 onClick = { onSelectInput(input.id) },
                                 modifier = Modifier.testTag("tv_input_${input.id}"),
@@ -155,38 +159,16 @@ fun TvInputsDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.inputs_refresh))
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                InputUtilityRow(
-                    icon = Icons.Rounded.Cast,
-                    label = stringResource(R.string.inputs_cast_settings),
-                    onClick = {
-                        onDismiss()
-                        onOpenSystemAction(Settings.ACTION_CAST_SETTINGS)
-                    },
-                    modifier = Modifier.testTag("inputs_cast_button"),
-                )
-
-                InputUtilityRow(
-                    icon = Icons.Rounded.DisplaySettings,
-                    label = stringResource(R.string.inputs_display_settings),
-                    onClick = {
-                        onDismiss()
-                        onOpenSystemAction(Settings.ACTION_DISPLAY_SETTINGS)
-                    },
-                    modifier = Modifier.testTag("inputs_display_button"),
-                )
             }
         }
     }
 }
 
 @Composable
-private fun InputSourceRow(
+private fun PhysicalInputSourceRow(
     icon: ImageVector,
     title: String,
-    statusText: String,
+    typeLabel: String,
     isConnected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -215,19 +197,28 @@ private fun InputSourceRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = typeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -238,63 +229,17 @@ private fun InputSourceRow(
                     .clip(CircleShape)
                     .background(
                         if (isConnected) MaterialTheme.colorScheme.tertiary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
                     )
             )
             Text(
-                text = statusText,
+                text = stringResource(
+                    if (isConnected) R.string.input_connected
+                    else R.string.input_disconnected
+                ),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun InputUtilityRow(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (isFocused) MaterialTheme.colorScheme.surfaceContainerHigh
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            )
-            .then(
-                if (isFocused) {
-                    Modifier.border(
-                        1.5.dp,
-                        MaterialTheme.colorScheme.primary,
-                        RoundedCornerShape(12.dp),
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }

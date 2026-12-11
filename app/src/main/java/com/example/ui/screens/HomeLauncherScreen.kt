@@ -4,11 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,7 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.InstalledApp
-import com.example.data.model.MAX_DOCK_CARDS
+import com.example.data.model.MAX_GRID_COLUMNS
+import com.example.data.model.MIN_GRID_COLUMNS
 import com.example.ui.components.EmptyDockSlotTile
 import com.example.ui.components.PositionFocusedItemInLazyLayout
 import com.example.ui.components.TvAppTile
@@ -52,7 +54,7 @@ fun HomeLauncherScreen(
     modifier: Modifier = Modifier,
 ) {
     val horizontalPadding = if (isCompactWidth) 24.dp else 44.dp
-    val gridColumns = uiState.preferences.gridColumns.coerceIn(4, 8)
+    val gridColumns = uiState.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
 
     val firstDockFocusRequester = remember { FocusRequester() }
     var requestedInitialFocus by remember { mutableStateOf(false) }
@@ -74,7 +76,9 @@ fun HomeLauncherScreen(
         return
     }
 
-    PositionFocusedItemInLazyLayout(parentFraction = 0.08f) {
+    PositionFocusedItemInLazyLayout(
+        parentFraction = if (isCompactWidth) 0.16f else 0.30f,
+    ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(gridColumns),
             modifier = modifier
@@ -83,19 +87,29 @@ fun HomeLauncherScreen(
             contentPadding = PaddingValues(
                 start = horizontalPadding,
                 end = horizontalPadding,
-                top = 6.dp,
+                top = 8.dp,
                 bottom = 48.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
-            // Apple TV-style 6-Card Frosted Glass Top Dock
+            // Top breathing space so the Apple TV dock starts lower (at the prior app-grid region),
+            // leaving the ambient wallpaper unobstructed above it and shifting the A-Z grid below.
+            item(
+                key = "dock_top_offset",
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
+                Spacer(modifier = Modifier.height(if (isCompactWidth) 56.dp else 148.dp))
+            }
+
+            // Apple TV-style Frosted Glass Dock using the configured cards-per-row (4..8)
             item(
                 key = "apple_tv_dock",
                 span = { GridItemSpan(maxLineSpan) },
             ) {
                 AppleTvDock(
                     dockApps = uiState.dockApps,
+                    slotCount = gridColumns,
                     showLabels = uiState.preferences.showAppLabels,
                     compact = uiState.preferences.compactTiles,
                     firstItemFocusRequester = firstDockFocusRequester,
@@ -104,7 +118,7 @@ fun HomeLauncherScreen(
                 )
             }
 
-            // A–Z Section Header for remaining apps below the dock
+            // A–Z Section Header for remaining apps directly below the dock
             item(
                 key = "az_section_header",
                 span = { GridItemSpan(maxLineSpan) },
@@ -170,6 +184,7 @@ fun HomeLauncherScreen(
 @Composable
 private fun AppleTvDock(
     dockApps: List<InstalledApp>,
+    slotCount: Int,
     showLabels: Boolean,
     compact: Boolean,
     firstItemFocusRequester: FocusRequester,
@@ -208,7 +223,7 @@ private fun AppleTvDock(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            for (slotIndex in 0 until MAX_DOCK_CARDS) {
+            for (slotIndex in 0 until slotCount) {
                 val app = dockApps.getOrNull(slotIndex)
                 if (app != null) {
                     TvAppTile(

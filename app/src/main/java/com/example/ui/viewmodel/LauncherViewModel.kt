@@ -10,10 +10,14 @@ import com.example.data.model.InstalledApp
 import com.example.data.model.LauncherPreferences
 import com.example.data.model.LauncherTab
 import com.example.data.model.MAX_DOCK_CARDS
+import com.example.data.model.MAX_GRID_COLUMNS
+import com.example.data.model.MIN_GRID_COLUMNS
 import com.example.data.model.NetworkStatus
+import com.example.data.model.PluginWallpaperItem
 import com.example.data.model.TvInputSource
 import com.example.data.model.WallpaperPluginInfo
 import com.example.data.model.WallpaperSource
+import com.example.data.model.WifiNetworkItem
 import com.example.data.repository.InstalledAppsRepository
 import com.example.data.repository.LauncherPreferencesRepository
 import com.example.data.repository.TvAndWallpaperRepository
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -34,11 +39,21 @@ data class LauncherUiState(
     val hiddenApps: List<InstalledApp> = emptyList(),
     val actionMenuApp: InstalledApp? = null,
     val preferences: LauncherPreferences = LauncherPreferences(),
+    val liveBackdropDimming: Float = 0.35f,
     val networkStatus: NetworkStatus = NetworkStatus.WIFI,
     val isDefaultHome: Boolean = false,
     val tvInputs: List<TvInputSource> = emptyList(),
     val showInputsDialog: Boolean = false,
+    val showWifiDialog: Boolean = false,
+    val wifiNetworks: List<WifiNetworkItem> = emptyList(),
+    val connectedWifiSsid: String? = null,
+    val hasWifiScanPermission: Boolean = false,
+    val isScanningWifi: Boolean = false,
+    val wifiStatusMessage: String? = null,
     val wallpaperPlugins: List<WallpaperPluginInfo> = emptyList(),
+    val pluginWallpapers: List<PluginWallpaperItem> = emptyList(),
+    val pluginWallpaperIndex: Int = 0,
+    val activePluginWallpaper: PluginWallpaperItem? = null,
     val resolvedRemoteBackdropUrl: String? = null,
     val isResolvingWallpaper: Boolean = false,
     val wallpaperError: String? = null,
@@ -58,23 +73,47 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val isDefaultHome = MutableStateFlow(false)
     private val tvInputs = MutableStateFlow<List<TvInputSource>>(emptyList())
     private val showInputsDialog = MutableStateFlow(false)
+
+    private val showWifiDialog = MutableStateFlow(false)
+    private val wifiNetworks = MutableStateFlow<List<WifiNetworkItem>>(emptyList())
+    private val connectedWifiSsid = MutableStateFlow<String?>(null)
+    private val hasWifiScanPermission = MutableStateFlow(false)
+    private val isScanningWifi = MutableStateFlow(false)
+    private val wifiStatusMessage = MutableStateFlow<String?>(null)
+
     private val wallpaperPlugins = MutableStateFlow<List<WallpaperPluginInfo>>(emptyList())
+    private val pluginWallpapers = MutableStateFlow<List<PluginWallpaperItem>>(emptyList())
+    private val pluginWallpaperIndex = MutableStateFlow(0)
+    private val loadedPluginPackage = MutableStateFlow<String?>(null)
     private val resolvedRemoteBackdropUrl = MutableStateFlow<String?>(null)
     private val isResolvingWallpaper = MutableStateFlow(false)
     private val wallpaperError = MutableStateFlow<String?>(null)
+    private val backdropDimmingOverride = MutableStateFlow<Float?>(null)
 
     private data class NavState(
         val tab: LauncherTab,
         val query: String,
         val menuPkg: String?,
         val inputsOpen: Boolean,
+        val wifiOpen: Boolean,
+    )
+
+    private data class WifiRuntimeState(
+        val networks: List<WifiNetworkItem>,
+        val connectedSsid: String?,
+        val hasPermission: Boolean,
+        val isScanning: Boolean,
+        val statusMessage: String?,
     )
 
     private data class WallpaperRuntimeState(
         val plugins: List<WallpaperPluginInfo>,
+        val pluginItems: List<PluginWallpaperItem>,
+        val pluginIndex: Int,
         val resolvedUrl: String?,
         val resolving: Boolean,
         val error: String?,
+        val dimmingOverride: Float?,
     )
 
     private val navFlow = combine(
@@ -82,14 +121,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         searchQuery,
         actionMenuPackage,
         showInputsDialog,
-    ) { tab, query, menu, inputsOpen -> NavState(tab, query, menu, inputsOpen) }
+        showWifiDialog,
+    ) { tab, query, menu, inputsOpen, wifiOpen ->
+        NavState(tab, query, menu, inputsOpen, wifiOpen)
+    }
+
+    private val wifiRuntimeFlow = combine(
+        wifiNetworks,
+        connectedWifiSsid,
+        hasWifiScanPermission,
+        isScanningWifi,
+        wifiStatusMessage,
+    ) { nets, ssid, perm, scanning, msg ->
+        WifiRuntimeState(nets, ssid, perm, scanning, msg)
+    }
 
     private val wallpaperRuntimeFlow = combine(
-        wallpaperPlugins,
-        resolvedRemoteBackdropUrl,
-        isResolvingWallpaper,
-        wallpaperError,
-    ) { plugins, url, resolving, err -> WallpaperRuntimeState(plugins, url, resolving, err) }
+        combine(wallpaperPlugins, pluginWallpapers, pluginWallpaperIndex) { plugins, items, idx ->
+            Triple(plugins, items, idx)
+        },
+        combine(resolvedRemoteBackdropUrl, isResolvingWallpaper, wallpaperError, backdropDimmingOverride) { url, res, err, dim ->
+            listOf(url, res, err, dim)
+        },
+    ) { wpTriple, extra ->
+        WallpaperRuntimeState(
+            plugins = wpTriple.first,
+            pluginItems = wpTriple.second,
+            pluginIndex = wpTriple.third,
+            resolvedUrl = extra[0] as String?,
+            resolving = extra[1] as Boolean,
+            error = extra[2] as String?,
+            dimmingOverride = extra[3] as Float?,
+        )
+    }
 
     val uiState: StateFlow<LauncherUiState> = combine(
         rawInstalledApps,
@@ -99,6 +163,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         navFlow,
         isDefaultHome,
         tvInputs,
+        wifiRuntimeFlow,
         wallpaperRuntimeFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -110,7 +175,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val defaultHome = values[5] as Boolean
         @Suppress("UNCHECKED_CAST")
         val inputs = values[6] as List<TvInputSource>
-        val wp = values[7] as WallpaperRuntimeState
+        val wifi = values[7] as WifiRuntimeState
+        val wp = values[8] as WallpaperRuntimeState
 
         val byPackage = allApps.associateBy { it.packageName }
 
@@ -122,14 +188,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .filter { it.packageName in prefs.hiddenPackages }
             .sortedBy { it.label.lowercase() }
 
+        val activeRowCount = prefs.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
         val dockApps = prefs.dockPackages
             .mapNotNull { byPackage[it] }
             .filter { it.packageName !in prefs.hiddenPackages }
-            .take(MAX_DOCK_CARDS)
+            .take(activeRowCount)
 
         val dockPkgSet = dockApps.map { it.packageName }.toSet()
         val remainingAppsAZ = visibleAppsAZ.filter { it.packageName !in dockPkgSet }
         val menuApp = nav.menuPkg?.let { byPackage[it] }
+
+        val safeIndex = if (wp.pluginItems.isNotEmpty()) {
+            wp.pluginIndex.mod(wp.pluginItems.size)
+        } else {
+            0
+        }
+        val activePluginItem = wp.pluginItems.getOrNull(safeIndex)
+        val effectiveDimming = (wp.dimmingOverride ?: prefs.backdropDimming).coerceIn(0f, 0.92f)
 
         LauncherUiState(
             isLoading = loading,
@@ -141,11 +216,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             hiddenApps = hiddenApps,
             actionMenuApp = menuApp,
             preferences = prefs,
+            liveBackdropDimming = effectiveDimming,
             networkStatus = netStatus,
             isDefaultHome = defaultHome,
             tvInputs = inputs,
             showInputsDialog = nav.inputsOpen,
+            showWifiDialog = nav.wifiOpen,
+            wifiNetworks = wifi.networks,
+            connectedWifiSsid = wifi.connectedSsid,
+            hasWifiScanPermission = wifi.hasPermission,
+            isScanningWifi = wifi.isScanning,
+            wifiStatusMessage = wifi.statusMessage,
             wallpaperPlugins = wp.plugins,
+            pluginWallpapers = wp.pluginItems,
+            pluginWallpaperIndex = safeIndex,
+            activePluginWallpaper = activePluginItem,
             resolvedRemoteBackdropUrl = wp.resolvedUrl ?: prefs.remoteWallpaperUrl.takeIf { it.isNotBlank() },
             isResolvingWallpaper = wp.resolving,
             wallpaperError = wp.error,
@@ -166,6 +251,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appsRepository.packageChangesFlow().collect {
                 refreshApps()
                 refreshWallpaperPlugins()
+            }
+        }
+
+        // Automatically query the selected Projectivy plugin when active on launch or plugin changes
+        viewModelScope.launch {
+            combine(
+                prefsRepository.preferencesFlow,
+                wallpaperPlugins,
+            ) { prefs, plugins ->
+                Triple(prefs.wallpaperSource, prefs.selectedPluginPackage, plugins)
+            }.distinctUntilChanged().collect { (source, pkg, plugins) ->
+                if (source == WallpaperSource.PLUGIN && !pkg.isNullOrBlank()) {
+                    val plugin = plugins.firstOrNull { it.packageName == pkg }
+                    if (plugin != null && (loadedPluginPackage.value != pkg || pluginWallpapers.value.isEmpty())) {
+                        loadPluginWallpapers(plugin)
+                    }
+                }
             }
         }
     }
@@ -236,12 +338,61 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         tvWallpaperRepo.launchTvInput(inputId)
     }
 
+    fun openWifiDialog() {
+        wifiStatusMessage.value = null
+        hasWifiScanPermission.value = tvWallpaperRepo.hasWifiScanPermission()
+        connectedWifiSsid.value = tvWallpaperRepo.getCurrentWifiSsid()
+        showWifiDialog.value = true
+        scanWifiNetworks()
+    }
+
+    fun dismissWifiDialog() {
+        showWifiDialog.value = false
+    }
+
+    fun onWifiPermissionUpdated() {
+        hasWifiScanPermission.value = tvWallpaperRepo.hasWifiScanPermission()
+        connectedWifiSsid.value = tvWallpaperRepo.getCurrentWifiSsid()
+        scanWifiNetworks()
+    }
+
+    fun scanWifiNetworks() {
+        viewModelScope.launch {
+            isScanningWifi.value = true
+            hasWifiScanPermission.value = tvWallpaperRepo.hasWifiScanPermission()
+            connectedWifiSsid.value = tvWallpaperRepo.getCurrentWifiSsid()
+            wifiNetworks.value = tvWallpaperRepo.scanWifiNetworks()
+            isScanningWifi.value = false
+        }
+    }
+
+    fun connectToWifi(ssid: String, password: String?, isSecured: Boolean) {
+        viewModelScope.launch {
+            isScanningWifi.value = true
+            wifiStatusMessage.value = "Connecting to $ssid…"
+            val result = tvWallpaperRepo.connectToWifi(ssid, password, isSecured)
+            result.onSuccess { msg ->
+                wifiStatusMessage.value = msg
+            }.onFailure { err ->
+                wifiStatusMessage.value = err.message ?: "Unable to connect to $ssid"
+            }
+            connectedWifiSsid.value = tvWallpaperRepo.getCurrentWifiSsid()
+            wifiNetworks.value = tvWallpaperRepo.scanWifiNetworks()
+            isScanningWifi.value = false
+        }
+    }
+
+    fun openSystemWifiPanel() {
+        tvWallpaperRepo.openWifiSettingsPanel()
+    }
+
     fun launchApp(packageName: String) {
         appsRepository.launchApp(packageName)
     }
 
     fun toggleDockPin(packageName: String) {
-        viewModelScope.launch { prefsRepository.toggleDockPin(packageName) }
+        val activeSlots = uiState.value.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+        viewModelScope.launch { prefsRepository.toggleDockPin(packageName, activeSlots) }
     }
 
     fun moveDockApp(packageName: String, delta: Int) {
@@ -263,7 +414,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setWallpaperSource(source: WallpaperSource) {
         wallpaperError.value = null
-        viewModelScope.launch { prefsRepository.setWallpaperSource(source) }
+        viewModelScope.launch {
+            prefsRepository.setWallpaperSource(source)
+            if (source == WallpaperSource.PLUGIN) {
+                val plugins = tvWallpaperRepo.discoverWallpaperPlugins()
+                wallpaperPlugins.value = plugins
+                val currentPkg = uiState.value.preferences.selectedPluginPackage
+                val target = plugins.firstOrNull { it.packageName == currentPkg } ?: plugins.firstOrNull()
+                if (target != null) {
+                    prefsRepository.setSelectedPlugin(target.packageName)
+                    loadPluginWallpapers(target)
+                }
+            }
+        }
     }
 
     fun selectBackdrop(theme: BackdropTheme) {
@@ -304,15 +467,51 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         wallpaperError.value = null
         viewModelScope.launch {
             prefsRepository.setSelectedPlugin(plugin.packageName)
+            loadPluginWallpapers(plugin)
         }
+    }
+
+    fun nextPluginWallpaper() {
+        val items = pluginWallpapers.value
+        if (items.isNotEmpty()) {
+            pluginWallpaperIndex.value = (pluginWallpaperIndex.value + 1) % items.size
+        } else {
+            val selectedPkg = uiState.value.preferences.selectedPluginPackage
+            val plugin = wallpaperPlugins.value.firstOrNull { it.packageName == selectedPkg } ?: return
+            viewModelScope.launch { loadPluginWallpapers(plugin) }
+        }
+    }
+
+    private suspend fun loadPluginWallpapers(plugin: WallpaperPluginInfo) {
+        isResolvingWallpaper.value = true
+        wallpaperError.value = null
+        loadedPluginPackage.value = plugin.packageName
+        val result = tvWallpaperRepo.fetchPluginWallpapers(plugin)
+        result.onSuccess { items ->
+            pluginWallpapers.value = items
+            pluginWallpaperIndex.value = 0
+        }.onFailure { err ->
+            pluginWallpapers.value = emptyList()
+            wallpaperError.value = err.message ?: "Failed to connect to ${plugin.displayName}"
+        }
+        isResolvingWallpaper.value = false
     }
 
     fun openPluginSettings(plugin: WallpaperPluginInfo) {
         tvWallpaperRepo.openPluginSettings(plugin)
     }
 
-    fun setBackdropDimming(dimming: Float) {
-        viewModelScope.launch { prefsRepository.setBackdropDimming(dimming) }
+    fun setLiveBackdropDimming(dimming: Float) {
+        backdropDimmingOverride.value = dimming.coerceIn(0f, 0.92f)
+    }
+
+    fun commitBackdropDimming(dimming: Float) {
+        val clamped = dimming.coerceIn(0f, 0.92f)
+        backdropDimmingOverride.value = clamped
+        viewModelScope.launch {
+            prefsRepository.setBackdropDimming(clamped)
+            backdropDimmingOverride.value = null
+        }
     }
 
     fun setUse24HourClock(enabled: Boolean) {

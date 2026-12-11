@@ -39,17 +39,18 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
+        val gridCols = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS)
+            .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
         LauncherPreferences(
             dockPackages = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).take(MAX_DOCK_CARDS),
             hiddenPackages = prefs[Keys.HIDDEN_SET] ?: emptySet(),
-            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS)
-                .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS),
+            gridColumns = gridCols,
             wallpaperSource = WallpaperSource.fromId(prefs[Keys.WALLPAPER_SOURCE]),
             selectedBackdrop = BackdropTheme.fromId(prefs[Keys.BACKDROP_ID]),
             customImagePath = prefs[Keys.CUSTOM_IMAGE_PATH],
             remoteWallpaperUrl = prefs[Keys.REMOTE_WALLPAPER_URL] ?: "",
             selectedPluginPackage = prefs[Keys.SELECTED_PLUGIN_PKG],
-            backdropDimming = (prefs[Keys.BACKDROP_DIMMING] ?: 0.45f).coerceIn(0.15f, 0.85f),
+            backdropDimming = (prefs[Keys.BACKDROP_DIMMING] ?: 0.35f).coerceIn(0f, 0.92f),
             use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: false,
             showAppLabels = prefs[Keys.SHOW_APP_LABELS] ?: true,
             compactTiles = prefs[Keys.COMPACT_TILES] ?: false,
@@ -67,14 +68,16 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun toggleDockPin(packageName: String) {
+    suspend fun toggleDockPin(packageName: String, activeDockSlots: Int) {
+        val maxSlots = activeDockSlots.coerceIn(MIN_GRID_COLUMNS, MAX_DOCK_CARDS)
         context.launcherDataStore.edit { prefs ->
             val current = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).toMutableList()
             if (current.contains(packageName)) {
                 current.remove(packageName)
             } else {
-                if (current.size >= MAX_DOCK_CARDS) {
-                    current.removeAt(current.lastIndex)
+                if (current.size >= maxSlots) {
+                    val removeAt = (maxSlots - 1).coerceAtMost(current.lastIndex)
+                    current.removeAt(removeAt)
                 }
                 current.add(packageName)
             }
@@ -155,7 +158,7 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setBackdropDimming(dimming: Float) {
         context.launcherDataStore.edit { prefs ->
-            prefs[Keys.BACKDROP_DIMMING] = dimming.coerceIn(0.15f, 0.85f)
+            prefs[Keys.BACKDROP_DIMMING] = dimming.coerceIn(0f, 0.92f)
         }
     }
 

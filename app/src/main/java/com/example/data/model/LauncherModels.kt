@@ -6,10 +6,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import com.example.R
 
-const val MAX_DOCK_CARDS = 6
 const val MIN_GRID_COLUMNS = 4
 const val MAX_GRID_COLUMNS = 8
 const val DEFAULT_GRID_COLUMNS = 6
+const val MAX_DOCK_CARDS = MAX_GRID_COLUMNS
 
 enum class BackdropTheme(
     val id: String,
@@ -69,10 +69,23 @@ data class WallpaperPluginInfo(
     val iconBitmap: ImageBitmap?,
 )
 
+data class PluginWallpaperItem(
+    val uri: String,
+    val isVideo: Boolean,
+)
+
 data class TvInputSource(
     val id: String,
     val label: String,
-    val state: Int,
+    val typeLabel: String,
+    val isConnected: Boolean,
+)
+
+data class WifiNetworkItem(
+    val ssid: String,
+    val bssid: String,
+    val levelDbm: Int,
+    val isSecured: Boolean,
     val isConnected: Boolean,
 )
 
@@ -85,7 +98,7 @@ data class LauncherPreferences(
     val customImagePath: String? = null,
     val remoteWallpaperUrl: String = "",
     val selectedPluginPackage: String? = null,
-    val backdropDimming: Float = 0.45f,
+    val backdropDimming: Float = 0.35f,
     val use24HourClock: Boolean = false,
     val showAppLabels: Boolean = true,
     val compactTiles: Boolean = false,

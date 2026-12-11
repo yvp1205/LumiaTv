@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material.icons.rounded.Visibility
@@ -95,9 +96,11 @@ fun CustomizeScreen(
     onPickCustomImage: (Uri) -> Unit,
     onApplyRemoteUrl: (String) -> Unit,
     onSelectPlugin: (WallpaperPluginInfo) -> Unit,
+    onNextPluginWallpaper: () -> Unit,
     onOpenPluginSettings: (WallpaperPluginInfo) -> Unit,
     onRefreshPlugins: () -> Unit,
-    onBackdropDimmingChange: (Float) -> Unit,
+    onBackdropDimmingPreview: (Float) -> Unit,
+    onBackdropDimmingCommit: (Float) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit,
     onToggleShowLabels: (Boolean) -> Unit,
@@ -322,20 +325,73 @@ fun CustomizeScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                OutlinedButton(
-                                    onClick = onRefreshPlugins,
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("scan_plugins_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Scan")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (uiState.pluginWallpapers.size > 1) {
+                                        OutlinedButton(
+                                            onClick = onNextPluginWallpaper,
+                                            modifier = Modifier
+                                                .height(44.dp)
+                                                .testTag("plugin_next_wallpaper_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SkipNext,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(stringResource(R.string.wallpaper_plugin_next))
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRefreshPlugins,
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .testTag("scan_plugins_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Scan")
+                                    }
                                 }
+                            }
+
+                            if (uiState.isResolvingWallpaper) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = "Loading plugin wallpapers…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            if (uiState.pluginWallpapers.isNotEmpty()) {
+                                val current = uiState.activePluginWallpaper
+                                val typeLabel = if (current?.isVideo == true) "Video" else "Image"
+                                Text(
+                                    text = "Loaded ${uiState.pluginWallpapers.size} items • Active #${uiState.pluginWallpaperIndex + 1} ($typeLabel)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            }
+
+                            if (!uiState.wallpaperError.isNullOrBlank()) {
+                                Text(
+                                    text = uiState.wallpaperError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
                             }
 
                             if (uiState.wallpaperPlugins.isEmpty()) {
@@ -378,29 +434,31 @@ fun CustomizeScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${(prefs.backdropDimming * 100).roundToInt()}%",
+                            text = "${(uiState.liveBackdropDimming * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Slider(
-                        value = prefs.backdropDimming,
-                        onValueChange = onBackdropDimmingChange,
-                        valueRange = 0.15f..0.85f,
+                        value = uiState.liveBackdropDimming,
+                        onValueChange = onBackdropDimmingPreview,
+                        onValueChangeFinished = {
+                            onBackdropDimmingCommit(uiState.liveBackdropDimming)
+                        },
+                        valueRange = 0f..0.92f,
                         modifier = Modifier.testTag("slider_backdrop_dimming"),
                     )
                 }
             }
         }
 
-        // Dock & Grid Layout (including 4-8 cards per row)
+        // Dock & Grid Layout (4-8 cards per row applies to both dock and app grid)
         item(key = "layout_prefs_section") {
             SectionContainer(
                 title = stringResource(R.string.settings_layout_title),
                 icon = Icons.Rounded.Tune,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Cards per row (4 to 8)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -708,7 +766,7 @@ private fun SectionContainer(
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth(),
     ) {

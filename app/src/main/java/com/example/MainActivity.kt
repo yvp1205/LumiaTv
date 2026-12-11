@@ -1,7 +1,13 @@
 package com.example
 
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -20,12 +26,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -37,6 +48,7 @@ import com.example.data.model.WallpaperSource
 import com.example.ui.components.AppActionDialog
 import com.example.ui.components.TopAmbientBar
 import com.example.ui.components.TvInputsDialog
+import com.example.ui.components.WifiNetworksDialog
 import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.screens.SearchAppsScreen
@@ -94,41 +106,16 @@ private fun LuminaLauncherRoot(
         val isCompactWidth = maxWidth < 680.dp
         val prefs = uiState.preferences
 
-        // Background layer: Built-in theme, custom local image, or third-party remote URL
-        Image(
-            painter = painterResource(id = prefs.selectedBackdrop.drawableRes),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Wallpaper layer: Built-in theme, device image, remote URL, or 3rd-party plugin (image/video)
+        WallpaperBackdropLayer(uiState = uiState)
 
-        if (prefs.wallpaperSource == WallpaperSource.CUSTOM_IMAGE && !prefs.customImagePath.isNullOrBlank()) {
-            AsyncImage(
-                model = File(prefs.customImagePath),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (prefs.wallpaperSource == WallpaperSource.REMOTE_URL && !uiState.resolvedRemoteBackdropUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = uiState.resolvedRemoteBackdropUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
+        // Uniform live dimming overlay controlled directly by Backdrop Dimming slider (0%..92%)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF07090F).copy(alpha = prefs.backdropDimming),
-                            Color(0xFF07090F).copy(
-                                alpha = (prefs.backdropDimming + 0.25f).coerceAtMost(0.92f)
-                            ),
-                        )
+                    Color(0xFF07090F).copy(
+                        alpha = uiState.liveBackdropDimming.coerceIn(0f, 0.92f)
                     )
                 ),
         )
@@ -145,6 +132,15 @@ private fun LuminaLauncherRoot(
                 isCompactWidth = isCompactWidth,
                 onSelectTab = viewModel::selectTab,
                 onOpenInputs = viewModel::openInputsDialog,
+                onOpenWifi = viewModel::openWifiDialog,
+                onOpenCustomize = {
+                    val target = if (uiState.activeTab == LauncherTab.CUSTOMIZE) {
+                        LauncherTab.HOME
+                    } else {
+                        LauncherTab.CUSTOMIZE
+                    }
+                    viewModel.selectTab(target)
+                },
                 onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
             )
 
@@ -177,9 +173,11 @@ private fun LuminaLauncherRoot(
                         onPickCustomImage = viewModel::saveCustomLocalWallpaper,
                         onApplyRemoteUrl = viewModel::applyRemoteWallpaperUrl,
                         onSelectPlugin = viewModel::selectWallpaperPlugin,
+                        onNextPluginWallpaper = viewModel::nextPluginWallpaper,
                         onOpenPluginSettings = viewModel::openPluginSettings,
                         onRefreshPlugins = viewModel::refreshWallpaperPlugins,
-                        onBackdropDimmingChange = viewModel::setBackdropDimming,
+                        onBackdropDimmingPreview = viewModel::setLiveBackdropDimming,
+                        onBackdropDimmingCommit = viewModel::commitBackdropDimming,
                         onGridColumnsChange = viewModel::setGridColumns,
                         onToggle24HourClock = viewModel::setUse24HourClock,
                         onToggleShowLabels = viewModel::setShowAppLabels,
@@ -193,13 +191,13 @@ private fun LuminaLauncherRoot(
 
         val menuApp = uiState.actionMenuApp
         if (menuApp != null) {
-            val dockList = prefs.dockPackages
-            val dockIndex = dockList.indexOf(menuApp.packageName)
+            val activeDockList = uiState.dockApps
+            val dockIndex = activeDockList.indexOfFirst { it.packageName == menuApp.packageName }
             AppActionDialog(
                 app = menuApp,
                 isInDock = dockIndex != -1,
                 dockIndex = dockIndex,
-                dockCount = dockList.size,
+                dockCount = activeDockList.size,
                 onDismiss = viewModel::dismissActionMenu,
                 onLaunch = { viewModel.launchApp(menuApp.packageName) },
                 onToggleDockPin = { viewModel.toggleDockPin(menuApp.packageName) },
@@ -216,8 +214,183 @@ private fun LuminaLauncherRoot(
                 onDismiss = viewModel::dismissInputsDialog,
                 onSelectInput = viewModel::launchTvInput,
                 onRefreshInputs = viewModel::refreshTvInputs,
-                onOpenSystemAction = viewModel::openSystemSettings,
             )
         }
+
+        if (uiState.showWifiDialog) {
+            WifiNetworksDialog(
+                networks = uiState.wifiNetworks,
+                connectedSsid = uiState.connectedWifiSsid,
+                hasPermission = uiState.hasWifiScanPermission,
+                isScanning = uiState.isScanningWifi,
+                statusMessage = uiState.wifiStatusMessage,
+                onDismiss = viewModel::dismissWifiDialog,
+                onPermissionResult = viewModel::onWifiPermissionUpdated,
+                onScan = viewModel::scanWifiNetworks,
+                onConnect = viewModel::connectToWifi,
+                onOpenSystemWifi = viewModel::openSystemWifiPanel,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
+    val prefs = uiState.preferences
+
+    // Built-in backdrop underneath so transitions/fallbacks never flash solid black
+    Image(
+        painter = painterResource(id = prefs.selectedBackdrop.drawableRes),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+    )
+
+    when (prefs.wallpaperSource) {
+        WallpaperSource.BUILTIN -> Unit
+        WallpaperSource.CUSTOM_IMAGE -> {
+            if (!prefs.customImagePath.isNullOrBlank()) {
+                AsyncImage(
+                    model = File(prefs.customImagePath),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        WallpaperSource.REMOTE_URL -> {
+            if (!uiState.resolvedRemoteBackdropUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = uiState.resolvedRemoteBackdropUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        WallpaperSource.PLUGIN -> {
+            val pluginItem = uiState.activePluginWallpaper
+            if (pluginItem != null) {
+                var videoFailed by remember(pluginItem.uri) { mutableStateOf(false) }
+                if (pluginItem.isVideo && !videoFailed) {
+                    PluginVideoBackdrop(
+                        uriString = pluginItem.uri,
+                        onVideoError = { videoFailed = true },
+                    )
+                } else {
+                    AsyncImage(
+                        model = pluginItem.uri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginVideoBackdrop(
+    uriString: String,
+    onVideoError: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var mediaPlayerRef by remember(uriString) { mutableStateOf<MediaPlayer?>(null) }
+
+    DisposableEffect(lifecycleOwner, uriString) {
+        val observer = LifecycleEventObserver { _, event ->
+            val mp = mediaPlayerRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
+                Lifecycle.Event.ON_RESUME -> runCatching { mp.start() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mediaPlayerRef?.let { mp ->
+                runCatching { mp.stop() }
+                runCatching { mp.release() }
+            }
+            mediaPlayerRef = null
+        }
+    }
+
+    key(uriString) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(
+                            surfaceTexture: SurfaceTexture,
+                            width: Int,
+                            height: Int,
+                        ) {
+                            val player = MediaPlayer()
+                            mediaPlayerRef = player
+                            runCatching {
+                                player.setSurface(Surface(surfaceTexture))
+                                player.setDataSource(context, Uri.parse(uriString))
+                                player.isLooping = true
+                                player.setVolume(0f, 0f)
+                                player.setOnVideoSizeChangedListener { _, videoW, videoH ->
+                                    if (videoW > 0 && videoH > 0 && this@apply.width > 0 && this@apply.height > 0) {
+                                        val viewW = this@apply.width.toFloat()
+                                        val viewH = this@apply.height.toFloat()
+                                        val scaleX: Float
+                                        val scaleY: Float
+                                        val videoRatio = videoW.toFloat() / videoH.toFloat()
+                                        val viewRatio = viewW / viewH
+                                        if (videoRatio > viewRatio) {
+                                            scaleX = videoRatio / viewRatio
+                                            scaleY = 1f
+                                        } else {
+                                            scaleX = 1f
+                                            scaleY = viewRatio / videoRatio
+                                        }
+                                        val matrix = Matrix()
+                                        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+                                        setTransform(matrix)
+                                    }
+                                }
+                                player.setOnPreparedListener { mp ->
+                                    mp.setVolume(0f, 0f)
+                                    mp.isLooping = true
+                                    mp.start()
+                                }
+                                player.setOnErrorListener { _, _, _ ->
+                                    onVideoError()
+                                    true
+                                }
+                                player.prepareAsync()
+                            }.onFailure {
+                                onVideoError()
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(
+                            surface: SurfaceTexture,
+                            width: Int,
+                            height: Int,
+                        ) = Unit
+
+                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                            mediaPlayerRef?.let { mp ->
+                                runCatching { mp.stop() }
+                                runCatching { mp.release() }
+                            }
+                            mediaPlayerRef = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                    }
+                }
+            },
+        )
     }
 }

@@ -64,6 +64,8 @@ fun TopAmbientBar(
     isCompactWidth: Boolean,
     onSelectTab: (LauncherTab) -> Unit,
     onOpenInputs: () -> Unit,
+    onOpenWifi: () -> Unit,
+    onOpenCustomize: () -> Unit,
     onOpenSystemSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -82,6 +84,7 @@ fun TopAmbientBar(
     }
 
     val horizontalPadding = if (isCompactWidth) 24.dp else 44.dp
+    val primaryTabs = remember { listOf(LauncherTab.HOME, LauncherTab.SEARCH) }
 
     Row(
         modifier = modifier
@@ -90,7 +93,7 @@ fun TopAmbientBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Clean navigation tabs only (no Lumina TV label on Home screen)
+        // Left side: only Home and Search tabs (no Lumina TV brand label, Customize is an icon near Settings)
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -98,7 +101,7 @@ fun TopAmbientBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LauncherTab.entries.forEach { tab ->
+            primaryTabs.forEach { tab ->
                 val icon = when (tab) {
                     LauncherTab.HOME -> Icons.Rounded.Home
                     LauncherTab.SEARCH -> Icons.Rounded.Search
@@ -116,10 +119,10 @@ fun TopAmbientBar(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Right cluster: TV Input button directly beside Wi-Fi icon + Clock + Settings
+        // Right cluster: Inputs -> Clickable Wi-Fi -> Clock -> Customize -> Settings
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TopCircleIconButton(
                 icon = Icons.Rounded.Input,
@@ -128,13 +131,51 @@ fun TopAmbientBar(
                 modifier = Modifier.testTag("top_inputs_button"),
             )
 
-            NetworkStatusIcon(status = networkStatus)
+            val (wifiIcon, wifiTint, wifiLabelRes) = when (networkStatus) {
+                NetworkStatus.WIFI -> Triple(
+                    Icons.Rounded.Wifi,
+                    Color.White.copy(alpha = 0.90f),
+                    R.string.network_wifi,
+                )
+                NetworkStatus.ETHERNET -> Triple(
+                    Icons.Rounded.SettingsEthernet,
+                    MaterialTheme.colorScheme.primary,
+                    R.string.network_ethernet,
+                )
+                NetworkStatus.CELLULAR -> Triple(
+                    Icons.Rounded.SignalCellularAlt,
+                    Color.White.copy(alpha = 0.90f),
+                    R.string.network_cellular,
+                )
+                NetworkStatus.OFFLINE -> Triple(
+                    Icons.Rounded.WifiOff,
+                    MaterialTheme.colorScheme.error,
+                    R.string.network_offline,
+                )
+            }
+
+            TopCircleIconButton(
+                icon = wifiIcon,
+                contentDescription = stringResource(wifiLabelRes),
+                onClick = onOpenWifi,
+                tintOverride = wifiTint,
+                modifier = Modifier.testTag("top_wifi_button"),
+            )
 
             Text(
                 text = timeText,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            TopCircleIconButton(
+                icon = Icons.Rounded.Palette,
+                contentDescription = stringResource(R.string.nav_customize),
+                selected = activeTab == LauncherTab.CUSTOMIZE,
+                onClick = onOpenCustomize,
+                modifier = Modifier.testTag("nav_tab_customize"),
             )
 
             TopCircleIconButton(
@@ -186,7 +227,7 @@ private fun TvTopTabPill(
                 scaleX = scale
                 scaleY = scale
             }
-            .height(38.dp)
+            .height(40.dp)
             .clip(CircleShape)
             .background(bgColor)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
@@ -199,7 +240,7 @@ private fun TvTopTabPill(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
@@ -211,44 +252,13 @@ private fun TvTopTabPill(
 }
 
 @Composable
-private fun NetworkStatusIcon(status: NetworkStatus) {
-    val (icon, tint, labelRes) = when (status) {
-        NetworkStatus.WIFI -> Triple(
-            Icons.Rounded.Wifi,
-            Color.White.copy(alpha = 0.88f),
-            R.string.network_wifi,
-        )
-        NetworkStatus.ETHERNET -> Triple(
-            Icons.Rounded.SettingsEthernet,
-            MaterialTheme.colorScheme.primary,
-            R.string.network_ethernet,
-        )
-        NetworkStatus.CELLULAR -> Triple(
-            Icons.Rounded.SignalCellularAlt,
-            Color.White.copy(alpha = 0.88f),
-            R.string.network_cellular,
-        )
-        NetworkStatus.OFFLINE -> Triple(
-            Icons.Rounded.WifiOff,
-            MaterialTheme.colorScheme.error,
-            R.string.network_offline,
-        )
-    }
-
-    Icon(
-        imageVector = icon,
-        contentDescription = stringResource(labelRes),
-        tint = tint,
-        modifier = Modifier.size(20.dp),
-    )
-}
-
-@Composable
 private fun TopCircleIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    tintOverride: Color? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
@@ -258,11 +268,19 @@ private fun TopCircleIconButton(
             .size(48.dp)
             .clip(CircleShape)
             .background(
-                if (isFocused) Color.White else Color.White.copy(alpha = 0.1f)
+                when {
+                    isFocused -> Color.White
+                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                    else -> Color.White.copy(alpha = 0.1f)
+                }
             )
             .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
+                width = if (isFocused || selected) 2.dp else 1.dp,
+                color = when {
+                    isFocused -> Color.White
+                    selected -> MaterialTheme.colorScheme.primary
+                    else -> Color.White.copy(alpha = 0.14f)
+                },
                 shape = CircleShape,
             )
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus },
@@ -270,7 +288,12 @@ private fun TopCircleIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isFocused) Color(0xFF07090F) else Color.White.copy(alpha = 0.88f),
+            tint = when {
+                isFocused -> Color(0xFF07090F)
+                selected -> MaterialTheme.colorScheme.primary
+                tintOverride != null -> tintOverride
+                else -> Color.White.copy(alpha = 0.88f)
+            },
             modifier = Modifier.size(20.dp),
         )
     }
