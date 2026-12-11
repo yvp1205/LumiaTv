@@ -1,0 +1,6 @@
+{
+  "name": "Lumina TV",
+  "description": "A sleek 10-foot Android TV launcher with D-pad and touch navigation, pinned favorites, categorized installed apps, instant search, and customizable ambient cinema wallpapers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
