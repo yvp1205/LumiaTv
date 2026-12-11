@@ -67,8 +67,7 @@ class TvAndWallpaperRepository(private val context: Context) {
             val typeLabel = physicalInputTypeLabel(info.type) ?: return@mapNotNull null
             val state = runCatching { manager.getInputState(info.id) }
                 .getOrDefault(TvInputManager.INPUT_STATE_DISCONNECTED)
-            val isConnected = state == TvInputManager.INPUT_STATE_CONNECTED ||
-                state == TvInputManager.INPUT_STATE_CONNECTED_STANDBY
+            val isConnected = state == TvInputManager.INPUT_STATE_CONNECTED
             val label = runCatching { info.loadLabel(context)?.toString()?.trim() }
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }

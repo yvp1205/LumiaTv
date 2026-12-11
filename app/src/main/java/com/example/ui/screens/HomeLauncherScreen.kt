@@ -172,16 +172,16 @@ fun HomeLauncherScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPadding = if (isCompactWidth) 16.dp else 44.dp
+        val horizontalPadding = if (isCompactWidth) 16.dp else 32.dp
         val dockInnerHorizontalPadding = 16.dp
         val availableRowWidth = (maxWidth - horizontalPadding * 2 - dockInnerHorizontalPadding * 2)
             .coerceAtLeast(280.dp)
 
-        val cardMetrics = remember(gridColumns, availableRowWidth, uiState.preferences.compactTiles) {
+        val cardMetrics = remember(gridColumns, availableRowWidth) {
             TvCardMetrics.compute(
                 columns = gridColumns,
                 availableWidth = availableRowWidth,
-                compact = uiState.preferences.compactTiles,
+                compact = false,
             )
         }
 
@@ -209,11 +209,11 @@ fun HomeLauncherScreen(
         }
 
         val topContentPadding = if (isCompactWidth) 10.dp else 18.dp
-        val topRowPeekHeight = (cardMetrics.cardHeight * 0.65f).coerceIn(52.dp, 88.dp)
+        val topRowPeekHeight = (cardMetrics.cardHeight * 0.25f).coerceIn(20.dp, 30.dp)
         val dockHeightEstimate = cardMetrics.cardHeight + 24.dp // 12dp top & bottom padding, zero label below dock
-        val reservedBelowStage = 12.dp + dockHeightEstimate + 12.dp + 28.dp + 10.dp + topRowPeekHeight
+        val reservedBelowStage = 12.dp + dockHeightEstimate + 12.dp + 26.dp + 12.dp + 4.dp + topRowPeekHeight
         val ambientStageHeight = (maxHeight - topContentPadding - reservedBelowStage)
-            .coerceIn(150.dp, 415.dp)
+            .coerceIn(150.dp, 620.dp)
 
         val appRows = remember(uiState.remainingAppsAZ, gridColumns) {
             uiState.remainingAppsAZ.chunked(gridColumns)
@@ -566,7 +566,7 @@ private fun HomeAmbientStage(
                 }
             }
         } else {
-            // Left end: Weather directly in front of Clock & Date | Right end: Transparent Quick Action Icons
+            // Far left: Clock (47sp) & Date (12sp) with Weather (12sp) directly to the right | Far right: Compact Quick Action Icons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -574,8 +574,14 @@ private fun HomeAmbientStage(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    LeftClockAndDate(
+                        clockDigits = clockDigits,
+                        clockAmPm = clockAmPm,
+                        dateText = dateText,
+                    )
+
                     HomeWeatherWidget(
                         weatherInfo = uiState.weatherInfo,
                         useFahrenheit = uiState.preferences.useFahrenheit,
@@ -585,12 +591,6 @@ private fun HomeAmbientStage(
                         error = uiState.weatherError,
                         onEnableLocation = onRequestLocationPermission,
                         onRefresh = onRefreshWeather,
-                    )
-
-                    LeftClockAndDate(
-                        clockDigits = clockDigits,
-                        clockAmPm = clockAmPm,
-                        dateText = dateText,
                     )
                 }
 
@@ -661,8 +661,8 @@ private fun LeftClockAndDate(
             Text(
                 text = clockDigits,
                 style = MaterialTheme.typography.displayLarge.copy(
-                    fontSize = 52.sp,
-                    lineHeight = 56.sp,
+                    fontSize = 47.sp,
+                    lineHeight = 50.sp,
                     fontWeight = FontWeight.Light,
                     shadow = Shadow(
                         color = Color.Black.copy(alpha = 0.85f),
@@ -677,7 +677,7 @@ private fun LeftClockAndDate(
                 Text(
                     text = clockAmPm,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 16.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         shadow = Shadow(
                             color = Color.Black.copy(alpha = 0.85f),
@@ -686,7 +686,7 @@ private fun LeftClockAndDate(
                         ),
                     ),
                     color = Color.White.copy(alpha = 0.90f),
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 7.dp),
                 )
             }
         }
@@ -694,8 +694,8 @@ private fun LeftClockAndDate(
         Text(
             text = dateText,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
                 shadow = Shadow(
                     color = Color.Black.copy(alpha = 0.85f),
@@ -736,10 +736,10 @@ private fun HomeWeatherWidget(
         label = "weatherHighlightBg",
     )
 
-    // Matches Date font & size (14 sp Medium) with strong shadow & transparent background
+    // Matches Date font & size (12 sp Medium) with strong shadow & transparent background
     val dateLikeTextStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
         shadow = Shadow(
             color = Color.Black.copy(alpha = 0.88f),
@@ -751,26 +751,14 @@ private fun HomeWeatherWidget(
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .background(
-                brush = if (isHighlighted) {
-                    Brush.horizontalGradient(listOf(highlightColor, highlightColor))
-                } else {
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.18f),
-                            Color.Transparent,
-                        )
-                    )
-                }
-            )
+            .clip(RoundedCornerShape(14.dp))
+            .background(highlightColor)
             .then(
                 if (isHighlighted) {
                     Modifier.border(
                         width = 1.dp,
                         color = Color.White.copy(alpha = 0.80f),
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(14.dp),
                     )
                 } else {
                     Modifier
@@ -785,7 +773,7 @@ private fun HomeWeatherWidget(
                     onRefresh()
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("home_weather_widget"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -815,13 +803,25 @@ private fun HomeWeatherWidget(
                     tint = weatherIconTint(weatherInfo.weatherCode, weatherInfo.isDay),
                     contentDescription = weatherInfo.conditionLabel,
                 )
-                Text(
-                    text = "$displayTemp • ${weatherInfo.conditionLabel} • ${weatherInfo.cityName}",
-                    style = dateLikeTextStyle,
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = "$displayTemp • ${weatherInfo.conditionLabel}",
+                        style = dateLikeTextStyle.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.96f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = weatherInfo.cityName,
+                        style = dateLikeTextStyle,
+                        color = Color.White.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             needsLocationAccess -> {
@@ -867,14 +867,14 @@ private fun ShadowedWeatherIcon(
             contentDescription = null,
             tint = Color.Black.copy(alpha = 0.78f),
             modifier = Modifier
-                .size(18.dp)
+                .size(16.dp)
                 .offset(x = 1.dp, y = 1.5.dp),
         )
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -915,8 +915,8 @@ private fun AppleTvDock(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF1D2638).copy(alpha = 0.72f),
-                        Color(0xFF0E1420).copy(alpha = 0.64f),
+                        Color.White.copy(alpha = 0.11f),
+                        Color.White.copy(alpha = 0.03f),
                     )
                 )
             )
@@ -924,8 +924,8 @@ private fun AppleTvDock(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.06f),
+                        Color.White.copy(alpha = 0.34f),
+                        Color.White.copy(alpha = 0.12f),
                     )
                 ),
                 shape = dockShape,

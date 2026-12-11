@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -88,7 +89,7 @@ fun QuickActionIconRow(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Top,
     ) {
         QuickActionCircleButton(
@@ -179,7 +180,7 @@ private fun QuickActionCircleButton(
     val iconTint = iconTintOverride ?: Color.White
 
     Column(
-        modifier = Modifier.width(64.dp),
+        modifier = Modifier.width(48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -190,30 +191,12 @@ private fun QuickActionCircleButton(
                     scaleY = scale
                 }
                 .clip(CircleShape)
-                .background(
-                    brush = if (isHighlighted) {
-                        Brush.radialGradient(
-                            colors = listOf(
-                                bgColor,
-                                bgColor,
-                            )
-                        )
-                    } else {
-                        // Edge-less subtle dark scrim so white icons stay readable over light or dark wallpapers
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.36f),
-                                Color.Black.copy(alpha = 0.14f),
-                                Color.Transparent,
-                            )
-                        )
-                    }
-                )
+                .background(bgColor)
                 .then(
-                    if (isHighlighted || selected) {
+                    if (isHighlighted) {
                         Modifier.border(
-                            width = if (isHighlighted) 1.5.dp else 1.dp,
-                            color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.42f),
+                            width = 1.5.dp,
+                            color = Color.White,
                             shape = CircleShape,
                         )
                     } else {
@@ -230,7 +213,7 @@ private fun QuickActionCircleButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color.Black.copy(alpha = 0.78f),
+                tint = Color.Black.copy(alpha = 0.80f),
                 modifier = Modifier
                     .size(22.dp)
                     .offset(x = 1.dp, y = 1.5.dp),
@@ -247,7 +230,7 @@ private fun QuickActionCircleButton(
 
         Box(
             modifier = Modifier
-                .width(64.dp)
+                .width(48.dp)
                 .height(18.dp)
                 .graphicsLayer {
                     alpha = labelAlpha
@@ -268,8 +251,9 @@ private fun QuickActionCircleButton(
                 ),
                 color = Color.White,
                 textAlign = TextAlign.Center,
+                softWrap = false,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.wrapContentWidth(unbounded = true),
             )
         }
     }
@@ -306,7 +290,7 @@ fun TopAmbientBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                horizontal = if (isCompactWidth) 16.dp else 44.dp,
+                horizontal = if (isCompactWidth) 16.dp else 32.dp,
                 vertical = if (isCompactWidth) 12.dp else 16.dp,
             ),
         verticalAlignment = Alignment.Top,

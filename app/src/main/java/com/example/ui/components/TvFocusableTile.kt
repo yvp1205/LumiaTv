@@ -7,10 +7,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
@@ -30,10 +30,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.InstalledApp
 import com.example.data.model.MAX_GRID_COLUMNS
 import com.example.data.model.MIN_GRID_COLUMNS
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class TvCardMetrics(
     val cardWidth: Dp,
@@ -83,7 +89,7 @@ data class TvCardMetrics(
         fun compute(
             columns: Int,
             availableWidth: Dp,
-            compact: Boolean,
+            compact: Boolean = false,
         ): TvCardMetrics {
             val safeCols = columns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
             val gap = if (compact) 12.dp else 16.dp
@@ -123,8 +129,25 @@ fun TvAppTile(
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isHighlighted = isFocused || isHovered
 
+    val scope = rememberCoroutineScope()
+    val currentOnOpenMenu by rememberUpdatedState(onOpenMenu)
+    val currentOnLaunch by rememberUpdatedState(onLaunch)
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
+    var keyLongPressFired by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            longPressJob?.cancel()
+            longPressJob = null
+        }
+    }
+
     LaunchedEffect(isHighlighted) {
         onFocusOrHoverChange(isHighlighted)
+        if (!isHighlighted) {
+            longPressJob?.cancel()
+            longPressJob = null
+        }
     }
 
     val scale by animateFloatAsState(
@@ -145,7 +168,7 @@ fun TvAppTile(
         targetValue = if (isHighlighted) {
             Color.White.copy(alpha = 0.96f)
         } else {
-            Color.White.copy(alpha = if (isDockCard) 0.18f else 0.10f)
+            Color.White.copy(alpha = if (isDockCard) 0.24f else 0.12f)
         },
         label = "tvTileBorderColor",
     )
@@ -176,23 +199,75 @@ fun TvAppTile(
                 .clip(cardShape)
                 .background(MaterialTheme.colorScheme.surface)
                 .border(width = borderWidth, color = borderColor, shape = cardShape)
-                .hoverable(interactionSource = interactionSource)
                 .onFocusChanged { state ->
                     isFocused = state.isFocused || state.hasFocus
                 }
                 .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.type == KeyEventType.KeyDown &&
-                        (keyEvent.key == Key.Menu || keyEvent.key == Key.Info || keyEvent.key == Key.ButtonY)
-                    ) {
-                        onOpenMenu()
-                        true
-                    } else {
-                        false
+                    val key = keyEvent.key
+                    when {
+                        keyEvent.type == KeyEventType.KeyDown &&
+                            (key == Key.Menu || key == Key.Info || key == Key.ButtonY) -> {
+                            longPressJob?.cancel()
+                            longPressJob = null
+                            keyLongPressFired = false
+                            currentOnOpenMenu()
+                            true
+                        }
+
+                        key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter -> {
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                val native = keyEvent.nativeKeyEvent
+                                if (native.repeatCount == 0) {
+                                    longPressJob?.cancel()
+                                    keyLongPressFired = false
+                                    longPressJob = scope.launch {
+                                        delay(450L)
+                                        keyLongPressFired = true
+                                        currentOnOpenMenu()
+                                    }
+                                }
+                                if ((native.isLongPress || native.repeatCount >= 4) && !keyLongPressFired) {
+                                    longPressJob?.cancel()
+                                    longPressJob = null
+                                    keyLongPressFired = true
+                                    currentOnOpenMenu()
+                                }
+                                // Consume repeats once long-press opened or key is held
+                                keyLongPressFired || native.repeatCount > 0
+                            } else if (keyEvent.type == KeyEventType.KeyUp) {
+                                longPressJob?.cancel()
+                                longPressJob = null
+                                if (keyLongPressFired) {
+                                    keyLongPressFired = false
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+
+                        else -> false
                     }
                 }
                 .combinedClickable(
-                    onClick = onLaunch,
-                    onLongClick = onOpenMenu,
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = {
+                        if (!keyLongPressFired) {
+                            currentOnLaunch()
+                        } else {
+                            keyLongPressFired = false
+                        }
+                    },
+                    onLongClick = {
+                        longPressJob?.cancel()
+                        longPressJob = null
+                        if (!keyLongPressFired) {
+                            currentOnOpenMenu()
+                        }
+                    },
                     onClickLabel = "Launch ${app.label}",
                     onLongClickLabel = "Options for ${app.label}",
                 )

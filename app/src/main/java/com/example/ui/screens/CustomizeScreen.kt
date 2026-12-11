@@ -113,7 +113,6 @@ fun CustomizeScreen(
     onGridColumnsChange: (Int) -> Unit,
     onToggle24HourClock: (Boolean) -> Unit,
     onToggleShowLabels: (Boolean) -> Unit,
-    onToggleCompactTiles: (Boolean) -> Unit,
     onApplyManualWeatherCity: (String) -> Unit,
     onUseDeviceLocationWeather: () -> Unit,
     onLocationPermissionUpdated: () -> Unit,
@@ -600,12 +599,6 @@ fun CustomizeScreen(
                         checked = prefs.showAppLabels,
                         onCheckedChange = onToggleShowLabels,
                         modifier = Modifier.testTag("toggle_show_labels"),
-                    )
-                    PreferenceToggleRow(
-                        label = stringResource(R.string.pref_compact_cards),
-                        checked = prefs.compactTiles,
-                        onCheckedChange = onToggleCompactTiles,
-                        modifier = Modifier.testTag("toggle_compact_tiles"),
                     )
                 }
             }

@@ -53,7 +53,6 @@ import com.example.data.model.WallpaperSource
 import com.example.ui.components.AppActionDialog
 import com.example.ui.components.TopAmbientBar
 import com.example.ui.components.TvInputsDialog
-import com.example.ui.components.WifiNetworksDialog
 import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.theme.LuminaTvTheme
@@ -138,7 +137,7 @@ private fun LuminaLauncherRoot(
                     isCompactWidth = isCompactWidth,
                     onHomeClick = { viewModel.selectTab(LauncherTab.HOME) },
                     onOpenInputs = viewModel::openInputsDialog,
-                    onOpenWifi = viewModel::openWifiDialog,
+                    onOpenWifi = viewModel::openSystemWifiPanel,
                     onOpenCustomize = { viewModel.selectTab(LauncherTab.HOME) },
                     onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
                 )
@@ -158,7 +157,7 @@ private fun LuminaLauncherRoot(
                         onToggleFullScreenApps = viewModel::toggleFullScreenAppsMode,
                         onExitFullScreenApps = viewModel::exitFullScreenAppsMode,
                         onOpenInputs = viewModel::openInputsDialog,
-                        onOpenWifi = viewModel::openWifiDialog,
+                        onOpenWifi = viewModel::openSystemWifiPanel,
                         onOpenCustomize = { viewModel.selectTab(LauncherTab.CUSTOMIZE) },
                         onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
                         onLocationPermissionUpdated = viewModel::onLocationPermissionUpdated,
@@ -183,7 +182,6 @@ private fun LuminaLauncherRoot(
                         onGridColumnsChange = viewModel::setGridColumns,
                         onToggle24HourClock = viewModel::setUse24HourClock,
                         onToggleShowLabels = viewModel::setShowAppLabels,
-                        onToggleCompactTiles = viewModel::setCompactTiles,
                         onApplyManualWeatherCity = viewModel::setManualWeatherCity,
                         onUseDeviceLocationWeather = viewModel::useDeviceLocationForWeather,
                         onLocationPermissionUpdated = viewModel::onLocationPermissionUpdated,
@@ -220,21 +218,6 @@ private fun LuminaLauncherRoot(
                 onDismiss = viewModel::dismissInputsDialog,
                 onSelectInput = viewModel::launchTvInput,
                 onRefreshInputs = viewModel::refreshTvInputs,
-            )
-        }
-
-        if (uiState.showWifiDialog) {
-            WifiNetworksDialog(
-                networks = uiState.wifiNetworks,
-                connectedSsid = uiState.connectedWifiSsid,
-                hasPermission = uiState.hasWifiScanPermission,
-                isScanning = uiState.isScanningWifi,
-                statusMessage = uiState.wifiStatusMessage,
-                onDismiss = viewModel::dismissWifiDialog,
-                onPermissionResult = viewModel::onWifiPermissionUpdated,
-                onScan = viewModel::scanWifiNetworks,
-                onConnect = viewModel::connectToWifi,
-                onOpenSystemWifi = viewModel::openSystemWifiPanel,
             )
         }
     }
