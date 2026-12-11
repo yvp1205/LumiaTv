@@ -13,12 +13,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -49,15 +49,65 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.InstalledApp
+import com.example.data.model.MAX_GRID_COLUMNS
+import com.example.data.model.MIN_GRID_COLUMNS
+
+data class TvCardMetrics(
+    val cardWidth: Dp,
+    val cardHeight: Dp,
+    val iconSize: Dp,
+    val labelGap: Dp,
+    val labelHeight: Dp,
+    val horizontalGap: Dp,
+) {
+    val totalTileHeight: Dp
+        get() = cardHeight + labelGap + labelHeight
+
+    companion object {
+        /**
+         * Base spec at 6 cards per row:
+         * - Card: 180 x 101 dp (~16:9, ratio 1.78)
+         * - Label below card: 180 x 22 dp positioned 108 dp from top (101 + 7 dp gap)
+         * - Icon inside card: 48 x 48 dp
+         * Scales proportionally when dock/grid columns are set between 4 and 8,
+         * while capping to availableWidth so tiles never overflow narrower viewports.
+         */
+        fun compute(
+            columns: Int,
+            availableWidth: Dp,
+            compact: Boolean,
+        ): TvCardMetrics {
+            val safeCols = columns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+            val gap = if (compact) 12.dp else 16.dp
+            val countRatio = 6f / safeCols.toFloat()
+            val densityScale = if (compact) 0.90f else 1f
+            val desiredWidth = 180.dp * countRatio * densityScale
+            val maxFitWidth = ((availableWidth - gap * (safeCols - 1)) / safeCols).coerceAtLeast(88.dp)
+            val cardWidth = minOf(desiredWidth, maxFitWidth)
+            val scale = cardWidth / 180.dp
+
+            return TvCardMetrics(
+                cardWidth = cardWidth,
+                cardHeight = 101.dp * scale,
+                iconSize = (48.dp * scale).coerceIn(28.dp, 72.dp),
+                labelGap = (7.dp * scale).coerceIn(4.dp, 10.dp),
+                labelHeight = (22.dp * scale).coerceIn(18.dp, 28.dp),
+                horizontalGap = gap,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvAppTile(
     app: InstalledApp,
+    metrics: TvCardMetrics,
     showLabel: Boolean,
-    compact: Boolean,
     isDockCard: Boolean = false,
     onLaunch: () -> Unit,
     onOpenMenu: () -> Unit,
@@ -66,7 +116,7 @@ fun TvAppTile(
     var isFocused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) (if (isDockCard) 1.09f else 1.07f) else 1f,
+        targetValue = if (isFocused) (if (isDockCard) 1.08f else 1.06f) else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -89,16 +139,12 @@ fun TvAppTile(
     )
 
     val cardShape = RoundedCornerShape(
-        when {
-            isDockCard -> 16.dp
-            compact -> 12.dp
-            else -> 14.dp
-        }
+        if (isDockCard) 16.dp else 14.dp
     )
 
     Column(
         modifier = modifier
-            .fillMaxWidth()
+            .width(metrics.cardWidth)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -107,8 +153,7 @@ fun TvAppTile(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .size(width = metrics.cardWidth, height = metrics.cardHeight)
                 .shadow(
                     elevation = if (isFocused) 24.dp else if (isDockCard) 10.dp else 4.dp,
                     shape = cardShape,
@@ -193,18 +238,13 @@ fun TvAppTile(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val iconSize = when {
-                        isDockCard && !compact -> 52.dp
-                        compact -> 42.dp
-                        else -> 48.dp
-                    }
                     if (app.iconBitmap != null) {
                         Image(
                             bitmap = app.iconBitmap,
                             contentDescription = "${app.label} icon",
                             modifier = Modifier
-                                .size(iconSize)
-                                .clip(RoundedCornerShape(13.dp)),
+                                .size(metrics.iconSize)
+                                .clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Fit,
                         )
                     } else {
@@ -212,7 +252,7 @@ fun TvAppTile(
                             imageVector = Icons.Rounded.Apps,
                             contentDescription = app.label,
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(metrics.iconSize * 0.72f),
                         )
                     }
                 }
@@ -220,37 +260,45 @@ fun TvAppTile(
         }
 
         if (showLabel) {
-            Spacer(modifier = Modifier.height(7.dp))
-            Text(
-                text = app.label,
-                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge,
-                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Spacer(modifier = Modifier.height(metrics.labelGap))
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-            )
+                    .size(width = metrics.cardWidth, height = metrics.labelHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = app.label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = (13.sp * (metrics.cardWidth / 180.dp)).value.coerceIn(11f, 16f).sp
+                    ),
+                    fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
 fun EmptyDockSlotTile(
+    metrics: TvCardMetrics,
     showLabel: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.width(metrics.cardWidth),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .size(width = metrics.cardWidth, height = metrics.cardHeight)
                 .clip(cardShape)
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(1.dp, Color.White.copy(alpha = 0.10f), cardShape),
@@ -260,15 +308,12 @@ fun EmptyDockSlotTile(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "Empty dock slot",
                 tint = Color.White.copy(alpha = 0.25f),
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(metrics.iconSize * 0.5f),
             )
         }
         if (showLabel) {
-            Spacer(modifier = Modifier.height(7.dp))
-            Text(
-                text = "",
-                style = MaterialTheme.typography.labelLarge,
-            )
+            Spacer(modifier = Modifier.height(metrics.labelGap))
+            Spacer(modifier = Modifier.height(metrics.labelHeight))
         }
     }
 }

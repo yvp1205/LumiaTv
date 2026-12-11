@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,10 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +43,7 @@ import com.example.data.model.MIN_GRID_COLUMNS
 import com.example.ui.components.EmptyDockSlotTile
 import com.example.ui.components.PositionFocusedItemInLazyLayout
 import com.example.ui.components.TvAppTile
+import com.example.ui.components.TvCardMetrics
 import com.example.ui.viewmodel.LauncherUiState
 
 @Composable
@@ -53,7 +54,6 @@ fun HomeLauncherScreen(
     onOpenMenu: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val horizontalPadding = if (isCompactWidth) 24.dp else 44.dp
     val gridColumns = uiState.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
 
     val firstDockFocusRequester = remember { FocusRequester() }
@@ -76,105 +76,129 @@ fun HomeLauncherScreen(
         return
     }
 
-    PositionFocusedItemInLazyLayout(
-        parentFraction = if (isCompactWidth) 0.16f else 0.30f,
-    ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(gridColumns),
-            modifier = modifier
-                .fillMaxSize()
-                .testTag("home_apps_grid"),
-            contentPadding = PaddingValues(
-                start = horizontalPadding,
-                end = horizontalPadding,
-                top = 8.dp,
-                bottom = 48.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val horizontalPadding = if (isCompactWidth) 16.dp else 44.dp
+        val dockInnerHorizontalPadding = 16.dp
+        val availableRowWidth = (maxWidth - horizontalPadding * 2 - dockInnerHorizontalPadding * 2)
+            .coerceAtLeast(280.dp)
+
+        val cardMetrics = remember(gridColumns, availableRowWidth, uiState.preferences.compactTiles) {
+            TvCardMetrics.compute(
+                columns = gridColumns,
+                availableWidth = availableRowWidth,
+                compact = uiState.preferences.compactTiles,
+            )
+        }
+
+        val rowWidth = cardMetrics.cardWidth * gridColumns +
+            cardMetrics.horizontalGap * (gridColumns - 1)
+
+        // Gap between top menu and dock (~415 dp on standard TV density, scaled down cleanly on shorter screens)
+        val topGap = if (isCompactWidth) {
+            52.dp
+        } else {
+            minOf(415.dp, (maxHeight - cardMetrics.totalTileHeight - 72.dp).coerceAtLeast(96.dp))
+        }
+
+        val appRows = remember(uiState.remainingAppsAZ, gridColumns) {
+            uiState.remainingAppsAZ.chunked(gridColumns)
+        }
+
+        PositionFocusedItemInLazyLayout(
+            parentFraction = if (isCompactWidth) 0.18f else 0.56f,
         ) {
-            // Top breathing space so the Apple TV dock starts lower (at the prior app-grid region),
-            // leaving the ambient wallpaper unobstructed above it and shifting the A-Z grid below.
-            item(
-                key = "dock_top_offset",
-                span = { GridItemSpan(maxLineSpan) },
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("home_apps_grid"),
+                contentPadding = PaddingValues(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 0.dp,
+                    bottom = 48.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(modifier = Modifier.height(if (isCompactWidth) 56.dp else 148.dp))
-            }
+                item(key = "dock_top_offset") {
+                    Spacer(modifier = Modifier.height(topGap))
+                }
 
-            // Apple TV-style Frosted Glass Dock using the configured cards-per-row (4..8)
-            item(
-                key = "apple_tv_dock",
-                span = { GridItemSpan(maxLineSpan) },
-            ) {
-                AppleTvDock(
-                    dockApps = uiState.dockApps,
-                    slotCount = gridColumns,
-                    showLabels = uiState.preferences.showAppLabels,
-                    compact = uiState.preferences.compactTiles,
-                    firstItemFocusRequester = firstDockFocusRequester,
-                    onLaunchApp = onLaunchApp,
-                    onOpenMenu = onOpenMenu,
-                )
-            }
-
-            // A–Z Section Header for remaining apps directly below the dock
-            item(
-                key = "az_section_header",
-                span = { GridItemSpan(maxLineSpan) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.section_all_apps_az),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.88f),
-                    )
-                    Text(
-                        text = "${uiState.remainingAppsAZ.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.5f),
+                // Apple TV-style Frosted Glass Dock with proportional 180x101 dp base cards
+                item(key = "apple_tv_dock") {
+                    AppleTvDock(
+                        dockApps = uiState.dockApps,
+                        slotCount = gridColumns,
+                        metrics = cardMetrics,
+                        showLabels = uiState.preferences.showAppLabels,
+                        firstItemFocusRequester = firstDockFocusRequester,
+                        onLaunchApp = onLaunchApp,
+                        onOpenMenu = onOpenMenu,
                     )
                 }
-            }
 
-            if (uiState.remainingAppsAZ.isEmpty()) {
-                item(
-                    key = "empty_remaining",
-                    span = { GridItemSpan(maxLineSpan) },
-                ) {
-                    Box(
+                // A–Z Section Header directly below the dock, aligned to the dock width
+                item(key = "az_section_header") {
+                    Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center,
+                            .width(rowWidth)
+                            .padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = stringResource(R.string.empty_remaining_title),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White.copy(alpha = 0.6f),
+                            text = stringResource(R.string.section_all_apps_az),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.88f),
+                        )
+                        Text(
+                            text = "${uiState.remainingAppsAZ.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.5f),
                         )
                     }
                 }
-            } else {
-                items(
-                    items = uiState.remainingAppsAZ,
-                    key = { it.packageName },
-                ) { app ->
-                    TvAppTile(
-                        app = app,
-                        showLabel = uiState.preferences.showAppLabels,
-                        compact = uiState.preferences.compactTiles,
-                        isDockCard = false,
-                        onLaunch = { onLaunchApp(app.packageName) },
-                        onOpenMenu = { onOpenMenu(app.packageName) },
-                    )
+
+                if (appRows.isEmpty()) {
+                    item(key = "empty_remaining") {
+                        Box(
+                            modifier = Modifier
+                                .width(rowWidth)
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.empty_remaining_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = appRows,
+                        key = { _, row -> row.joinToString("|") { it.packageName } },
+                    ) { _, rowApps ->
+                        Row(
+                            modifier = Modifier
+                                .width(rowWidth)
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(cardMetrics.horizontalGap),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            rowApps.forEach { app ->
+                                TvAppTile(
+                                    app = app,
+                                    metrics = cardMetrics,
+                                    showLabel = uiState.preferences.showAppLabels,
+                                    isDockCard = false,
+                                    onLaunch = { onLaunchApp(app.packageName) },
+                                    onOpenMenu = { onOpenMenu(app.packageName) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -185,17 +209,16 @@ fun HomeLauncherScreen(
 private fun AppleTvDock(
     dockApps: List<InstalledApp>,
     slotCount: Int,
+    metrics: TvCardMetrics,
     showLabels: Boolean,
-    compact: Boolean,
     firstItemFocusRequester: FocusRequester,
     onLaunchApp: (String) -> Unit,
     onOpenMenu: (String) -> Unit,
 ) {
-    val dockShape = RoundedCornerShape(26.dp)
+    val dockShape = RoundedCornerShape(24.dp)
 
     Box(
         modifier = Modifier
-            .fillMaxWidth()
             .clip(dockShape)
             .background(
                 Brush.verticalGradient(
@@ -215,12 +238,11 @@ private fun AppleTvDock(
                 ),
                 shape = dockShape,
             )
-            .padding(horizontal = 18.dp, vertical = 18.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("apple_tv_dock"),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
             verticalAlignment = Alignment.Top,
         ) {
             for (slotIndex in 0 until slotCount) {
@@ -228,22 +250,21 @@ private fun AppleTvDock(
                 if (app != null) {
                     TvAppTile(
                         app = app,
+                        metrics = metrics,
                         showLabel = showLabels,
-                        compact = compact,
                         isDockCard = true,
                         onLaunch = { onLaunchApp(app.packageName) },
                         onOpenMenu = { onOpenMenu(app.packageName) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (slotIndex == 0) Modifier.focusRequester(firstItemFocusRequester)
-                                else Modifier
-                            ),
+                        modifier = if (slotIndex == 0) {
+                            Modifier.focusRequester(firstItemFocusRequester)
+                        } else {
+                            Modifier
+                        },
                     )
                 } else {
                     EmptyDockSlotTile(
+                        metrics = metrics,
                         showLabel = showLabels,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
