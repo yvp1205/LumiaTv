@@ -77,4 +77,6 @@
     <string name="weather_use_device_location">Use Device Location</string>
     <string name="weather_unit_fahrenheit">Use Fahrenheit (°F)</string>
     <string name="dock_section_default_label">Top Apps</string>
+    <string name="action_inputs_short">Inputs</string>
+    <string name="action_settings_short">Settings</string>
 </resources>

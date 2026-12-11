@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -25,12 +26,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -180,7 +183,7 @@ fun HomeLauncherScreen(
             cardMetrics.horizontalGap * (gridColumns - 1)
         val dockOuterWidth = rowWidth + dockInnerHorizontalPadding * 2
 
-        // Maintain ~465 dp ambient stage above dock on TV screens (with top bar integrated into the corners)
+        // Maintain ~465 dp ambient stage above dock on TV screens
         val ambientStageHeight = if (isCompactWidth) {
             244.dp
         } else {
@@ -209,8 +212,8 @@ fun HomeLauncherScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Upper Ambient Stage:
-                // - Top-Left Corner: Weather Widget + 52 sp Clock + 14 sp Date
-                // - Top-Right Corner: Home -> Inputs -> Wi-Fi -> Customize -> Settings icons
+                // - Right Corner: Transparent Quick Action Icons (hover shows name below icon)
+                // - Right End below icons: Weather widget (14 sp transparent) in front of 52 sp Clock + 14 sp Date
                 // - Bottom of stage (above dock): Focused dock app name
                 item(key = "home_ambient_stage") {
                     HomeAmbientStage(
@@ -371,47 +374,16 @@ private fun HomeAmbientStage(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (isCompact) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+        // Right corner cluster: Icons at top -> Weather in front of Clock + Date right below
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = if (isCompact) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    QuickActionIconRow(
-                        activeTab = LauncherTab.HOME,
-                        networkStatus = uiState.networkStatus,
-                        onHomeClick = onHomeClick,
-                        onOpenInputs = onOpenInputs,
-                        onOpenWifi = onOpenWifi,
-                        onOpenCustomize = onOpenCustomize,
-                        onOpenSystemSettings = onOpenSystemSettings,
-                    )
-                }
-                LeftAmbientClockWeather(
-                    uiState = uiState,
-                    clockDigits = clockDigits,
-                    clockAmPm = clockAmPm,
-                    dateText = dateText,
-                    onRequestLocationPermission = onRequestLocationPermission,
-                    onRefreshWeather = onRefreshWeather,
-                )
-            }
-        } else {
-            // Left corner: Clock, Date & Weather | Right corner: Home, Inputs, Wi-Fi, Customize, Settings
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                LeftAmbientClockWeather(
-                    uiState = uiState,
-                    clockDigits = clockDigits,
-                    clockAmPm = clockAmPm,
-                    dateText = dateText,
-                    onRequestLocationPermission = onRequestLocationPermission,
-                    onRefreshWeather = onRefreshWeather,
-                )
-
                 QuickActionIconRow(
                     activeTab = LauncherTab.HOME,
                     networkStatus = uiState.networkStatus,
@@ -421,6 +393,52 @@ private fun HomeAmbientStage(
                     onOpenCustomize = onOpenCustomize,
                     onOpenSystemSettings = onOpenSystemSettings,
                 )
+            }
+
+            if (isCompact) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RightClockAndDate(
+                        clockDigits = clockDigits,
+                        clockAmPm = clockAmPm,
+                        dateText = dateText,
+                    )
+                    HomeWeatherWidget(
+                        weatherInfo = uiState.weatherInfo,
+                        useFahrenheit = uiState.preferences.useFahrenheit,
+                        hasLocationPermission = uiState.hasLocationPermission,
+                        manualCity = uiState.preferences.manualWeatherCity,
+                        isLoading = uiState.isLoadingWeather,
+                        error = uiState.weatherError,
+                        onEnableLocation = onRequestLocationPermission,
+                        onRefresh = onRefreshWeather,
+                    )
+                }
+            } else {
+                // Weather widget in front of Clock + Date at the right end of the screen
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    HomeWeatherWidget(
+                        weatherInfo = uiState.weatherInfo,
+                        useFahrenheit = uiState.preferences.useFahrenheit,
+                        hasLocationPermission = uiState.hasLocationPermission,
+                        manualCity = uiState.preferences.manualWeatherCity,
+                        isLoading = uiState.isLoadingWeather,
+                        error = uiState.weatherError,
+                        onEnableLocation = onRequestLocationPermission,
+                        onRefresh = onRefreshWeather,
+                    )
+
+                    RightClockAndDate(
+                        clockDigits = clockDigits,
+                        clockAmPm = clockAmPm,
+                        dateText = dateText,
+                    )
+                }
             }
         }
 
@@ -446,12 +464,12 @@ private fun HomeAmbientStage(
                         fontSize = if (active) 22.sp else 16.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.6f),
+                            color = Color.Black.copy(alpha = 0.85f),
                             offset = Offset(0f, 2f),
                             blurRadius = 8f,
                         ),
                     ),
-                    color = if (active) Color.White else Color.White.copy(alpha = 0.62f),
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("above_dock_app_label"),
@@ -462,36 +480,19 @@ private fun HomeAmbientStage(
 }
 
 @Composable
-private fun LeftAmbientClockWeather(
-    uiState: LauncherUiState,
+private fun RightClockAndDate(
     clockDigits: String,
     clockAmPm: String,
     dateText: String,
-    onRequestLocationPermission: () -> Unit,
-    onRefreshWeather: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.Start,
+        horizontalAlignment = Alignment.End,
     ) {
-        HomeWeatherWidget(
-            weatherInfo = uiState.weatherInfo,
-            useFahrenheit = uiState.preferences.useFahrenheit,
-            hasLocationPermission = uiState.hasLocationPermission,
-            manualCity = uiState.preferences.manualWeatherCity,
-            isLoading = uiState.isLoadingWeather,
-            error = uiState.weatherError,
-            onEnableLocation = onRequestLocationPermission,
-            onRefresh = onRefreshWeather,
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Clock (52 sp) + Date (14 sp) directly below Weather
         Row(
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = clockDigits,
@@ -500,9 +501,9 @@ private fun LeftAmbientClockWeather(
                     lineHeight = 56.sp,
                     fontWeight = FontWeight.Light,
                     shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.55f),
+                        color = Color.Black.copy(alpha = 0.85f),
                         offset = Offset(0f, 3f),
-                        blurRadius = 10f,
+                        blurRadius = 12f,
                     ),
                 ),
                 color = Color.White,
@@ -515,18 +516,16 @@ private fun LeftAmbientClockWeather(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.55f),
+                            color = Color.Black.copy(alpha = 0.85f),
                             offset = Offset(0f, 2f),
                             blurRadius = 8f,
                         ),
                     ),
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.90f),
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(2.dp))
 
         Text(
             text = dateText,
@@ -535,12 +534,12 @@ private fun LeftAmbientClockWeather(
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium,
                 shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.5f),
+                    color = Color.Black.copy(alpha = 0.85f),
                     offset = Offset(0f, 2f),
-                    blurRadius = 6f,
+                    blurRadius = 8f,
                 ),
             ),
-            color = Color.White.copy(alpha = 0.82f),
+            color = Color.White.copy(alpha = 0.90f),
             modifier = Modifier.testTag("home_date_text"),
         )
     }
@@ -564,25 +563,54 @@ private fun HomeWeatherWidget(
 
     val needsLocationAccess = weatherInfo == null && !hasLocationPermission && manualCity.isBlank() && !isLoading
 
-    val bgColor by animateColorAsState(
+    val highlightColor by animateColorAsState(
         targetValue = if (isHighlighted) {
-            Color.White.copy(alpha = 0.92f)
+            Color.White.copy(alpha = 0.18f)
         } else {
-            Color(0xFF1A2233).copy(alpha = 0.56f)
+            Color.Transparent
         },
-        label = "weatherBg",
+        label = "weatherHighlightBg",
     )
-    val contentColor = if (isHighlighted) Color(0xFF090E1A) else Color.White
+
+    // Matches Date font & size (14 sp Medium) with strong shadow & transparent background
+    val dateLikeTextStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Medium,
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.88f),
+            offset = Offset(0f, 2f),
+            blurRadius = 8f,
+        ),
+    )
 
     Row(
         modifier = Modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
-            .background(bgColor)
-            .border(
-                width = if (isHighlighted) 1.5.dp else 1.dp,
-                color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.24f),
-                shape = CircleShape,
+            .background(
+                brush = if (isHighlighted) {
+                    Brush.horizontalGradient(listOf(highlightColor, highlightColor))
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        )
+                    )
+                }
+            )
+            .then(
+                if (isHighlighted) {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.80f),
+                        shape = CircleShape,
+                    )
+                } else {
+                    Modifier
+                }
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
@@ -593,22 +621,22 @@ private fun HomeWeatherWidget(
                     onRefresh()
                 }
             }
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("home_weather_widget"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when {
             isLoading && weatherInfo == null -> {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
-                    color = contentColor,
+                    color = Color.White,
                 )
                 Text(
                     text = stringResource(R.string.weather_loading),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor,
+                    style = dateLikeTextStyle,
+                    color = Color.White.copy(alpha = 0.90f),
                 )
             }
 
@@ -618,58 +646,72 @@ private fun HomeWeatherWidget(
                 } else {
                     "${weatherInfo.temperatureCelsius.roundToInt()}°C"
                 }
-                Icon(
-                    imageVector = weatherCodeToIcon(weatherInfo.weatherCode, weatherInfo.isDay),
+                ShadowedWeatherIcon(
+                    icon = weatherCodeToIcon(weatherInfo.weatherCode, weatherInfo.isDay),
+                    tint = weatherIconTint(weatherInfo.weatherCode, weatherInfo.isDay),
                     contentDescription = weatherInfo.conditionLabel,
-                    tint = if (isHighlighted) Color(0xFF090E1A) else weatherIconTint(weatherInfo.weatherCode, weatherInfo.isDay),
-                    modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = displayTemp,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor,
-                )
-                Text(
-                    text = "• ${weatherInfo.conditionLabel} • ${weatherInfo.cityName}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor.copy(alpha = if (isHighlighted) 0.85f else 0.86f),
+                    text = "$displayTemp • ${weatherInfo.conditionLabel} • ${weatherInfo.cityName}",
+                    style = dateLikeTextStyle,
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
             needsLocationAccess -> {
-                Icon(
-                    imageVector = Icons.Rounded.MyLocation,
+                ShadowedWeatherIcon(
+                    icon = Icons.Rounded.MyLocation,
+                    tint = MaterialTheme.colorScheme.primary,
                     contentDescription = null,
-                    tint = if (isHighlighted) Color(0xFF090E1A) else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = stringResource(R.string.weather_enable_location),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = contentColor,
+                    style = dateLikeTextStyle,
+                    color = Color.White.copy(alpha = 0.92f),
                 )
             }
 
             else -> {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
+                ShadowedWeatherIcon(
+                    icon = Icons.Rounded.Refresh,
+                    tint = Color.White,
                     contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = error ?: stringResource(R.string.weather_tap_retry),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor,
+                    style = dateLikeTextStyle,
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ShadowedWeatherIcon(
+    icon: ImageVector,
+    tint: Color,
+    contentDescription: String?,
+) {
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.Black.copy(alpha = 0.78f),
+            modifier = Modifier
+                .size(18.dp)
+                .offset(x = 1.dp, y = 1.5.dp),
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

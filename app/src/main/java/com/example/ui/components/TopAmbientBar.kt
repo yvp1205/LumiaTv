@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -12,11 +13,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -40,16 +45,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.LauncherTab
 import com.example.data.model.NetworkStatus
@@ -78,26 +88,26 @@ fun QuickActionIconRow(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         QuickActionCircleButton(
             icon = Icons.Rounded.Home,
-            contentDescription = stringResource(R.string.nav_home),
+            label = stringResource(R.string.nav_home),
             selected = activeTab == LauncherTab.HOME,
             onClick = onHomeClick,
             testTag = "top_home_button",
         )
         QuickActionCircleButton(
             icon = Icons.Rounded.Input,
-            contentDescription = stringResource(R.string.inputs_title),
+            label = stringResource(R.string.action_inputs_short),
             selected = false,
             onClick = onOpenInputs,
             testTag = "top_inputs_button",
         )
         QuickActionCircleButton(
             icon = wifiIcon,
-            contentDescription = stringResource(R.string.network_wifi),
+            label = stringResource(R.string.network_wifi),
             selected = false,
             iconTintOverride = wifiTint,
             onClick = onOpenWifi,
@@ -105,14 +115,14 @@ fun QuickActionIconRow(
         )
         QuickActionCircleButton(
             icon = Icons.Rounded.Palette,
-            contentDescription = stringResource(R.string.nav_customize),
+            label = stringResource(R.string.nav_customize),
             selected = activeTab == LauncherTab.CUSTOMIZE,
             onClick = onOpenCustomize,
             testTag = "top_customize_button",
         )
         QuickActionCircleButton(
             icon = Icons.Rounded.Settings,
-            contentDescription = stringResource(R.string.settings_system),
+            label = stringResource(R.string.action_settings_short),
             selected = false,
             onClick = onOpenSystemSettings,
             testTag = "top_settings_button",
@@ -123,7 +133,7 @@ fun QuickActionIconRow(
 @Composable
 private fun QuickActionCircleButton(
     icon: ImageVector,
-    contentDescription: String,
+    label: String,
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
@@ -133,6 +143,7 @@ private fun QuickActionCircleButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isHighlighted = isFocused || isHovered
+    val density = LocalDensity.current
 
     val scale by animateFloatAsState(
         targetValue = if (isHighlighted) 1.12f else 1f,
@@ -143,57 +154,124 @@ private fun QuickActionCircleButton(
         label = "quickActionScale",
     )
 
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (isHighlighted) 1f else 0f,
+        label = "quickActionLabelAlpha",
+    )
+
+    val labelShiftY by animateDpAsState(
+        targetValue = if (isHighlighted) 0.dp else (-4).dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "quickActionLabelShiftY",
+    )
+
     val bgColor by animateColorAsState(
         targetValue = when {
-            isHighlighted -> Color.White.copy(alpha = 0.94f)
-            selected -> Color.White.copy(alpha = 0.24f)
-            else -> Color(0xFF1A2233).copy(alpha = 0.62f)
+            isHighlighted -> Color.White.copy(alpha = 0.22f)
+            else -> Color.Transparent
         },
         label = "quickActionBg",
     )
 
-    val iconTint = if (isHighlighted) {
-        Color(0xFF090E1A)
-    } else {
-        iconTintOverride ?: Color.White.copy(alpha = if (selected) 1f else 0.90f)
-    }
+    val iconTint = iconTintOverride ?: Color.White
 
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .shadow(
-                elevation = if (isHighlighted) 14.dp else 6.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black,
-                spotColor = Color.Black,
-            )
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(
-                width = if (isHighlighted || selected) 1.5.dp else 1.dp,
-                color = when {
-                    isHighlighted -> Color.White
-                    selected -> Color.White.copy(alpha = 0.60f)
-                    else -> Color.White.copy(alpha = 0.24f)
-                },
-                shape = CircleShape,
-            )
-            .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center,
+    Column(
+        modifier = Modifier.width(64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = iconTint,
-            modifier = Modifier.size(21.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(CircleShape)
+                .background(
+                    brush = if (isHighlighted) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                bgColor,
+                                bgColor,
+                            )
+                        )
+                    } else {
+                        // Edge-less subtle dark scrim so white icons stay readable over light or dark wallpapers
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.36f),
+                                Color.Black.copy(alpha = 0.14f),
+                                Color.Transparent,
+                            )
+                        )
+                    }
+                )
+                .then(
+                    if (isHighlighted || selected) {
+                        Modifier.border(
+                            width = if (isHighlighted) 1.5.dp else 1.dp,
+                            color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.42f),
+                            shape = CircleShape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .hoverable(interactionSource = interactionSource)
+                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+                .clickable(onClick = onClick)
+                .testTag(testTag),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Crisp drop-shadow pass for high contrast independent of wallpaper brightness
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .size(22.dp)
+                    .offset(x = 1.dp, y = 1.5.dp),
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(3.dp))
+
+        Box(
+            modifier = Modifier
+                .width(64.dp)
+                .height(18.dp)
+                .graphicsLayer {
+                    alpha = labelAlpha
+                    translationY = with(density) { labelShiftY.toPx() }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.90f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 6f,
+                    ),
+                ),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -231,22 +309,41 @@ fun TopAmbientBar(
                 horizontal = if (isCompactWidth) 16.dp else 44.dp,
                 vertical = if (isCompactWidth) 12.dp else 16.dp,
             ),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = stringResource(activeTab.labelRes),
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.85f),
+                    offset = Offset(0f, 2f),
+                    blurRadius = 8f,
+                ),
+            ),
             fontWeight = FontWeight.SemiBold,
             color = Color.White,
+            modifier = Modifier.padding(top = 8.dp),
         )
 
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!isCompactWidth) {
-                LiquidGlassClockPill(timeText = timeText, compact = false)
+                Text(
+                    text = timeText,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.85f),
+                            offset = Offset(0f, 2f),
+                            blurRadius = 8f,
+                        ),
+                    ),
+                    color = Color.White,
+                    modifier = Modifier.padding(top = 13.dp),
+                )
             }
             QuickActionIconRow(
                 activeTab = activeTab,
@@ -258,45 +355,5 @@ fun TopAmbientBar(
                 onOpenSystemSettings = onOpenSystemSettings,
             )
         }
-    }
-}
-
-@Composable
-private fun LiquidGlassClockPill(
-    timeText: String,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .height(if (compact) 44.dp else 48.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF212B3F).copy(alpha = 0.58f),
-                        Color(0xFF101624).copy(alpha = 0.48f),
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.30f),
-                        Color.White.copy(alpha = 0.08f),
-                    )
-                ),
-                shape = CircleShape,
-            )
-            .padding(horizontal = if (compact) 14.dp else 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = timeText,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.94f),
-        )
     }
 }
