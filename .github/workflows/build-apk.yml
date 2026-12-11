@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -48,10 +51,23 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk LuminaTV-debug.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: LuminaTV-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: LuminaTV-debug.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases Assets
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Lumina TV (Latest Build)
+          body: Automated Android TV Launcher APK build (${{ github.sha }}).
+          files: LuminaTV-debug.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
