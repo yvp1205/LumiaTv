@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,6 +114,10 @@ fun CustomizeScreen(
     onToggle24HourClock: (Boolean) -> Unit,
     onToggleShowLabels: (Boolean) -> Unit,
     onToggleCompactTiles: (Boolean) -> Unit,
+    onApplyManualWeatherCity: (String) -> Unit,
+    onUseDeviceLocationWeather: () -> Unit,
+    onLocationPermissionUpdated: () -> Unit,
+    onToggleFahrenheit: (Boolean) -> Unit,
     onUnhideApp: (String) -> Unit,
     onOpenSystemSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -126,8 +134,20 @@ fun CustomizeScreen(
         },
     )
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = {
+            onLocationPermissionUpdated()
+            onUseDeviceLocationWeather()
+        },
+    )
+
     var remoteUrlDraft by remember(prefs.remoteWallpaperUrl) {
         mutableStateOf(prefs.remoteWallpaperUrl)
+    }
+
+    var manualCityDraft by remember(prefs.manualWeatherCity) {
+        mutableStateOf(prefs.manualWeatherCity)
     }
 
     LazyColumn(
@@ -586,6 +606,107 @@ fun CustomizeScreen(
                         checked = prefs.compactTiles,
                         onCheckedChange = onToggleCompactTiles,
                         modifier = Modifier.testTag("toggle_compact_tiles"),
+                    )
+                }
+            }
+        }
+
+        // Weather & Location Settings
+        item(key = "weather_location_section") {
+            SectionContainer(
+                title = stringResource(R.string.weather_section_title),
+                icon = Icons.Rounded.WbSunny,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = manualCityDraft,
+                        onValueChange = { manualCityDraft = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.weather_manual_city_hint)) },
+                        placeholder = { Text("e.g. London, New York, Tokyo") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("weather_manual_city_input"),
+                    )
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = { onApplyManualWeatherCity(manualCityDraft) },
+                            enabled = manualCityDraft.isNotBlank() && !uiState.isLoadingWeather,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("weather_apply_city_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.weather_apply_city))
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (uiState.hasLocationPermission) {
+                                    onUseDeviceLocationWeather()
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("weather_use_device_location_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MyLocation,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.weather_use_device_location))
+                        }
+                    }
+
+                    val weatherStatusText = when {
+                        uiState.weatherInfo != null -> {
+                            val wx = uiState.weatherInfo
+                            val unit = if (prefs.useFahrenheit) {
+                                "${((wx.temperatureCelsius * 9.0 / 5.0) + 32.0).roundToInt()}°F"
+                            } else {
+                                "${wx.temperatureCelsius.roundToInt()}°C"
+                            }
+                            "Active: ${wx.cityName} • $unit (${wx.conditionLabel})"
+                        }
+                        !uiState.weatherError.isNullOrBlank() -> uiState.weatherError
+                        uiState.hasLocationPermission -> "Device location permission granted"
+                        else -> "Using device location requires granting location access, or enter any city above."
+                    }
+
+                    Text(
+                        text = weatherStatusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (!uiState.weatherError.isNullOrBlank() && uiState.weatherInfo == null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+
+                    PreferenceToggleRow(
+                        label = stringResource(R.string.weather_unit_fahrenheit),
+                        checked = prefs.useFahrenheit,
+                        onCheckedChange = onToggleFahrenheit,
+                        modifier = Modifier.testTag("toggle_weather_fahrenheit"),
                     )
                 }
             }

@@ -17,10 +17,13 @@ import com.example.data.model.PluginWallpaperItem
 import com.example.data.model.TvInputSource
 import com.example.data.model.WallpaperPluginInfo
 import com.example.data.model.WallpaperSource
+import com.example.data.model.WeatherInfo
 import com.example.data.model.WifiNetworkItem
 import com.example.data.repository.InstalledAppsRepository
 import com.example.data.repository.LauncherPreferencesRepository
 import com.example.data.repository.TvAndWallpaperRepository
+import com.example.data.repository.WeatherRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +60,10 @@ data class LauncherUiState(
     val resolvedRemoteBackdropUrl: String? = null,
     val isResolvingWallpaper: Boolean = false,
     val wallpaperError: String? = null,
+    val weatherInfo: WeatherInfo? = null,
+    val hasLocationPermission: Boolean = false,
+    val isLoadingWeather: Boolean = false,
+    val weatherError: String? = null,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -64,6 +71,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val appsRepository = InstalledAppsRepository(application.applicationContext)
     private val prefsRepository = LauncherPreferencesRepository(application.applicationContext)
     private val tvWallpaperRepo = TvAndWallpaperRepository(application.applicationContext)
+    private val weatherRepo = WeatherRepository(application.applicationContext)
 
     private val rawInstalledApps = MutableStateFlow<List<InstalledApp>>(emptyList())
     private val isLoading = MutableStateFlow(true)
@@ -90,6 +98,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val wallpaperError = MutableStateFlow<String?>(null)
     private val backdropDimmingOverride = MutableStateFlow<Float?>(null)
 
+    private val weatherInfo = MutableStateFlow<WeatherInfo?>(null)
+    private val hasLocationPermission = MutableStateFlow(weatherRepo.hasLocationPermission())
+    private val isLoadingWeather = MutableStateFlow(false)
+    private val weatherError = MutableStateFlow<String?>(null)
+    var hasAutoPromptedLocation: Boolean = false
+        private set
+
+    fun markLocationAutoPrompted() {
+        hasAutoPromptedLocation = true
+    }
+
     private data class NavState(
         val tab: LauncherTab,
         val query: String,
@@ -104,6 +123,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val hasPermission: Boolean,
         val isScanning: Boolean,
         val statusMessage: String?,
+    )
+
+    private data class WeatherRuntimeState(
+        val info: WeatherInfo?,
+        val hasPermission: Boolean,
+        val loading: Boolean,
+        val error: String?,
     )
 
     private data class WallpaperRuntimeState(
@@ -136,6 +162,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         WifiRuntimeState(nets, ssid, perm, scanning, msg)
     }
 
+    private val weatherRuntimeFlow = combine(
+        weatherInfo,
+        hasLocationPermission,
+        isLoadingWeather,
+        weatherError,
+    ) { info, perm, loading, err ->
+        WeatherRuntimeState(info, perm, loading, err)
+    }
+
     private val wallpaperRuntimeFlow = combine(
         combine(wallpaperPlugins, pluginWallpapers, pluginWallpaperIndex) { plugins, items, idx ->
             Triple(plugins, items, idx)
@@ -165,6 +200,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         tvInputs,
         wifiRuntimeFlow,
         wallpaperRuntimeFlow,
+        weatherRuntimeFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val allApps = values[0] as List<InstalledApp>
@@ -177,6 +213,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val inputs = values[6] as List<TvInputSource>
         val wifi = values[7] as WifiRuntimeState
         val wp = values[8] as WallpaperRuntimeState
+        val wx = values[9] as WeatherRuntimeState
 
         val byPackage = allApps.associateBy { it.packageName }
 
@@ -234,6 +271,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             resolvedRemoteBackdropUrl = wp.resolvedUrl ?: prefs.remoteWallpaperUrl.takeIf { it.isNotBlank() },
             isResolvingWallpaper = wp.resolving,
             wallpaperError = wp.error,
+            weatherInfo = wx.info,
+            hasLocationPermission = wx.hasPermission,
+            isLoadingWeather = wx.loading,
+            weatherError = wx.error,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -254,7 +295,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Automatically query the selected Projectivy plugin when active on launch or plugin changes
         viewModelScope.launch {
             combine(
                 prefsRepository.preferencesFlow,
@@ -268,6 +308,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         loadPluginWallpapers(plugin)
                     }
                 }
+            }
+        }
+
+        // Automatically fetch weather when manual city changes or on startup if location granted
+        viewModelScope.launch {
+            prefsRepository.preferencesFlow
+                .combine(hasLocationPermission) { prefs, hasPerm -> prefs.manualWeatherCity to hasPerm }
+                .distinctUntilChanged()
+                .collect { (city, hasPerm) ->
+                    if (city.isNotBlank() || hasPerm) {
+                        fetchWeatherForCity(city)
+                    }
+                }
+        }
+
+        // Periodically refresh local weather in the background every 30 minutes
+        viewModelScope.launch {
+            while (true) {
+                delay(30 * 60_000L)
+                refreshWeather()
             }
         }
     }
@@ -303,6 +363,52 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             wallpaperPlugins.value = tvWallpaperRepo.discoverWallpaperPlugins()
         }
+    }
+
+    fun onLocationPermissionUpdated() {
+        hasLocationPermission.value = weatherRepo.hasLocationPermission()
+        refreshWeather()
+    }
+
+    fun refreshWeather() {
+        val manualCity = uiState.value.preferences.manualWeatherCity
+        hasLocationPermission.value = weatherRepo.hasLocationPermission()
+        if (manualCity.isNotBlank() || hasLocationPermission.value) {
+            viewModelScope.launch { fetchWeatherForCity(manualCity) }
+        }
+    }
+
+    private suspend fun fetchWeatherForCity(city: String) {
+        isLoadingWeather.value = true
+        weatherError.value = null
+        val res = weatherRepo.fetchWeather(city)
+        res.onSuccess { info ->
+            weatherInfo.value = info
+        }.onFailure { err ->
+            weatherError.value = err.message ?: "Weather unavailable"
+        }
+        isLoadingWeather.value = false
+    }
+
+    fun setManualWeatherCity(city: String) {
+        viewModelScope.launch {
+            prefsRepository.setManualWeatherCity(city)
+            fetchWeatherForCity(city)
+        }
+    }
+
+    fun useDeviceLocationForWeather() {
+        viewModelScope.launch {
+            prefsRepository.setManualWeatherCity("")
+            hasLocationPermission.value = weatherRepo.hasLocationPermission()
+            if (hasLocationPermission.value) {
+                fetchWeatherForCity("")
+            }
+        }
+    }
+
+    fun setUseFahrenheit(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setUseFahrenheit(enabled) }
     }
 
     fun selectTab(tab: LauncherTab) {

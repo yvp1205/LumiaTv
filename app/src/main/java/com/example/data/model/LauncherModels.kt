@@ -90,6 +90,15 @@ data class WifiNetworkItem(
     val isConnected: Boolean,
 )
 
+data class WeatherInfo(
+    val temperatureCelsius: Double,
+    val weatherCode: Int,
+    val isDay: Boolean,
+    val conditionLabel: String,
+    val cityName: String,
+    val updatedAtMillis: Long,
+)
+
 data class LauncherPreferences(
     val dockPackages: List<String> = emptyList(),
     val hiddenPackages: Set<String> = emptySet(),
@@ -104,4 +113,6 @@ data class LauncherPreferences(
     val showAppLabels: Boolean = true,
     val compactTiles: Boolean = false,
     val hasInitializedDock: Boolean = false,
+    val manualWeatherCity: String = "",
+    val useFahrenheit: Boolean = false,
 )

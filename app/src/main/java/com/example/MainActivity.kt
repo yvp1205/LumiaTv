@@ -51,7 +51,6 @@ import com.example.ui.components.TvInputsDialog
 import com.example.ui.components.WifiNetworksDialog
 import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.HomeLauncherScreen
-import com.example.ui.screens.SearchAppsScreen
 import com.example.ui.theme.LuminaTvTheme
 import com.example.ui.viewmodel.LauncherUiState
 import com.example.ui.viewmodel.LauncherViewModel
@@ -73,6 +72,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.refreshApps()
                         viewModel.refreshTvInputs()
                         viewModel.refreshWallpaperPlugins()
+                        viewModel.refreshWeather()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -125,24 +125,19 @@ private fun LuminaLauncherRoot(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            TopAmbientBar(
-                activeTab = uiState.activeTab,
-                networkStatus = uiState.networkStatus,
-                use24HourClock = prefs.use24HourClock,
-                isCompactWidth = isCompactWidth,
-                onSelectTab = viewModel::selectTab,
-                onOpenInputs = viewModel::openInputsDialog,
-                onOpenWifi = viewModel::openWifiDialog,
-                onOpenCustomize = {
-                    val target = if (uiState.activeTab == LauncherTab.CUSTOMIZE) {
-                        LauncherTab.HOME
-                    } else {
-                        LauncherTab.CUSTOMIZE
-                    }
-                    viewModel.selectTab(target)
-                },
-                onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
-            )
+            if (uiState.activeTab != LauncherTab.HOME) {
+                TopAmbientBar(
+                    activeTab = uiState.activeTab,
+                    networkStatus = uiState.networkStatus,
+                    use24HourClock = prefs.use24HourClock,
+                    isCompactWidth = isCompactWidth,
+                    onHomeClick = { viewModel.selectTab(LauncherTab.HOME) },
+                    onOpenInputs = viewModel::openInputsDialog,
+                    onOpenWifi = viewModel::openWifiDialog,
+                    onOpenCustomize = { viewModel.selectTab(LauncherTab.HOME) },
+                    onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
+                )
+            }
 
             Crossfade(
                 targetState = uiState.activeTab,
@@ -150,19 +145,19 @@ private fun LuminaLauncherRoot(
                 label = "tabCrossfade",
             ) { tab ->
                 when (tab) {
-                    LauncherTab.HOME -> HomeLauncherScreen(
+                    LauncherTab.HOME, LauncherTab.SEARCH -> HomeLauncherScreen(
                         uiState = uiState,
                         isCompactWidth = isCompactWidth,
                         onLaunchApp = viewModel::launchApp,
                         onOpenMenu = viewModel::openActionMenu,
-                    )
-
-                    LauncherTab.SEARCH -> SearchAppsScreen(
-                        uiState = uiState,
-                        isCompactWidth = isCompactWidth,
-                        onQueryChange = viewModel::updateSearchQuery,
-                        onLaunchApp = viewModel::launchApp,
-                        onOpenMenu = viewModel::openActionMenu,
+                        onOpenInputs = viewModel::openInputsDialog,
+                        onOpenWifi = viewModel::openWifiDialog,
+                        onOpenCustomize = { viewModel.selectTab(LauncherTab.CUSTOMIZE) },
+                        onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
+                        onLocationPermissionUpdated = viewModel::onLocationPermissionUpdated,
+                        onRefreshWeather = viewModel::refreshWeather,
+                        hasAutoPromptedLocation = viewModel.hasAutoPromptedLocation,
+                        onMarkLocationAutoPrompted = viewModel::markLocationAutoPrompted,
                     )
 
                     LauncherTab.CUSTOMIZE -> CustomizeScreen(
@@ -182,6 +177,10 @@ private fun LuminaLauncherRoot(
                         onToggle24HourClock = viewModel::setUse24HourClock,
                         onToggleShowLabels = viewModel::setShowAppLabels,
                         onToggleCompactTiles = viewModel::setCompactTiles,
+                        onApplyManualWeatherCity = viewModel::setManualWeatherCity,
+                        onUseDeviceLocationWeather = viewModel::useDeviceLocationForWeather,
+                        onLocationPermissionUpdated = viewModel::onLocationPermissionUpdated,
+                        onToggleFahrenheit = viewModel::setUseFahrenheit,
                         onUnhideApp = { pkg -> viewModel.setHidden(pkg, hidden = false) },
                         onOpenSystemSettings = viewModel::openSystemSettings,
                     )

@@ -68,4 +68,13 @@
     <string name="pref_backdrop_dim">Backdrop Dimming</string>
     <string name="status_default_launcher">Default Home Active</string>
     <string name="status_set_default_launcher">Set as Default Home</string>
+    <string name="weather_section_title">Weather &amp; Location</string>
+    <string name="weather_enable_location">Allow Location for Weather</string>
+    <string name="weather_loading">Fetching local weather…</string>
+    <string name="weather_tap_retry">Tap to retry weather</string>
+    <string name="weather_manual_city_hint">Manual City (for TV boxes without GPS)</string>
+    <string name="weather_apply_city">Set City</string>
+    <string name="weather_use_device_location">Use Device Location</string>
+    <string name="weather_unit_fahrenheit">Use Fahrenheit (°F)</string>
+    <string name="dock_section_default_label">Top Apps</string>
 </resources>

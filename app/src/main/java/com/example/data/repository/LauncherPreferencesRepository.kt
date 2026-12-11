@@ -36,6 +36,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val SHOW_APP_LABELS = booleanPreferencesKey("show_app_labels")
         val COMPACT_TILES = booleanPreferencesKey("compact_tiles")
         val HAS_INIT_DOCK = booleanPreferencesKey("has_init_pins")
+        val MANUAL_WEATHER_CITY = stringPreferencesKey("manual_weather_city")
+        val USE_FAHRENHEIT = booleanPreferencesKey("use_fahrenheit")
     }
 
     val preferencesFlow: Flow<LauncherPreferences> = context.launcherDataStore.data.map { prefs ->
@@ -55,6 +57,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             showAppLabels = prefs[Keys.SHOW_APP_LABELS] ?: true,
             compactTiles = prefs[Keys.COMPACT_TILES] ?: false,
             hasInitializedDock = prefs[Keys.HAS_INIT_DOCK] ?: false,
+            manualWeatherCity = prefs[Keys.MANUAL_WEATHER_CITY] ?: "",
+            useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false,
         )
     }
 
@@ -172,6 +176,14 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     suspend fun setCompactTiles(enabled: Boolean) {
         context.launcherDataStore.edit { prefs -> prefs[Keys.COMPACT_TILES] = enabled }
+    }
+
+    suspend fun setManualWeatherCity(city: String) {
+        context.launcherDataStore.edit { prefs -> prefs[Keys.MANUAL_WEATHER_CITY] = city.trim() }
+    }
+
+    suspend fun setUseFahrenheit(enabled: Boolean) {
+        context.launcherDataStore.edit { prefs -> prefs[Keys.USE_FAHRENHEIT] = enabled }
     }
 
     private fun encodeOrderedList(list: List<String>): String =

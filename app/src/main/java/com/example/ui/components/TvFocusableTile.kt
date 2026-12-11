@@ -10,6 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +49,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,12 +116,20 @@ fun TvAppTile(
     isDockCard: Boolean = false,
     onLaunch: () -> Unit,
     onOpenMenu: () -> Unit,
+    onFocusOrHoverChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isHighlighted = isFocused || isHovered
+
+    LaunchedEffect(isHighlighted) {
+        onFocusOrHoverChange(isHighlighted)
+    }
 
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) (if (isDockCard) 1.08f else 1.06f) else 1f,
+        targetValue = if (isHighlighted) (if (isDockCard) 1.08f else 1.06f) else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -125,12 +138,12 @@ fun TvAppTile(
     )
 
     val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.5.dp else 1.dp,
+        targetValue = if (isHighlighted) 2.5.dp else 1.dp,
         label = "tvTileBorderWidth",
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) {
+        targetValue = if (isHighlighted) {
             Color.White.copy(alpha = 0.96f)
         } else {
             Color.White.copy(alpha = if (isDockCard) 0.18f else 0.10f)
@@ -138,6 +151,23 @@ fun TvAppTile(
         label = "tvTileBorderColor",
     )
 
+    // Dock cards hide name labels by default (alpha = 0.0) and fade in with a -6 dp upward shift on focus/hover
+    val hoverLabelAlpha by animateFloatAsState(
+        targetValue = if (!isDockCard || isHighlighted) 1f else 0f,
+        label = "dockHoverLabelAlpha",
+    )
+
+    val hoverLabelTranslationY by animateDpAsState(
+        targetValue = if (isDockCard && isHighlighted) (-6).dp else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "dockHoverLabelTranslationY",
+    )
+
+    val density = LocalDensity.current
+    val cardScaleRatio = metrics.cardWidth / 180.dp
     val cardShape = RoundedCornerShape(
         if (isDockCard) 16.dp else 14.dp
     )
@@ -155,14 +185,15 @@ fun TvAppTile(
             modifier = Modifier
                 .size(width = metrics.cardWidth, height = metrics.cardHeight)
                 .shadow(
-                    elevation = if (isFocused) 24.dp else if (isDockCard) 10.dp else 4.dp,
+                    elevation = if (isHighlighted) 24.dp else if (isDockCard) 10.dp else 4.dp,
                     shape = cardShape,
                     ambientColor = app.accentColor,
-                    spotColor = if (isFocused) Color.White else app.accentColor,
+                    spotColor = if (isHighlighted) Color.White else app.accentColor,
                 )
                 .clip(cardShape)
                 .background(MaterialTheme.colorScheme.surface)
                 .border(width = borderWidth, color = borderColor, shape = cardShape)
+                .hoverable(interactionSource = interactionSource)
                 .onFocusChanged { state ->
                     isFocused = state.isFocused || state.hasFocus
                 }
@@ -198,7 +229,7 @@ fun TvAppTile(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.White.copy(alpha = if (isDockCard) 0.08f else 0.02f),
-                                    Color.Black.copy(alpha = if (isFocused) 0.12f else 0.30f),
+                                    Color.Black.copy(alpha = if (isHighlighted) 0.12f else 0.30f),
                                 )
                             )
                         )
@@ -211,7 +242,7 @@ fun TvAppTile(
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
-                                    app.accentColor.copy(alpha = if (isFocused) 0.56f else 0.38f),
+                                    app.accentColor.copy(alpha = if (isHighlighted) 0.56f else 0.38f),
                                     Color(0xFF0E1524),
                                     app.accentColor.copy(alpha = 0.22f),
                                 )
@@ -226,7 +257,7 @@ fun TvAppTile(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = if (isFocused) 0.18f else 0.09f),
+                                    Color.White.copy(alpha = if (isHighlighted) 0.18f else 0.09f),
                                     Color.Transparent,
                                     Color.Black.copy(alpha = 0.24f),
                                 )
@@ -259,26 +290,32 @@ fun TvAppTile(
             }
         }
 
-        if (showLabel) {
+        if (isDockCard || showLabel) {
             Spacer(modifier = Modifier.height(metrics.labelGap))
             Box(
                 modifier = Modifier
-                    .size(width = metrics.cardWidth, height = metrics.labelHeight),
+                    .size(width = metrics.cardWidth, height = metrics.labelHeight)
+                    .graphicsLayer {
+                        alpha = hoverLabelAlpha
+                        translationY = with(density) { hoverLabelTranslationY.toPx() }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
+                val baseFontSp = if (isDockCard) 14f else 13f
+                val scaledFontSp = (baseFontSp * cardScaleRatio).coerceIn(10f, 18f)
                 Text(
                     text = app.label,
                     style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = (13.sp * (metrics.cardWidth / 180.dp)).value.coerceIn(11f, 16f).sp
+                        fontSize = scaledFontSp.sp,
                     ),
-                    fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.78f),
+                    fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.78f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .padding(horizontal = if (isDockCard) 10.dp else 4.dp),
                 )
             }
         }
@@ -288,7 +325,7 @@ fun TvAppTile(
 @Composable
 fun EmptyDockSlotTile(
     metrics: TvCardMetrics,
-    showLabel: Boolean,
+    reserveLabelSpace: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)
@@ -311,7 +348,7 @@ fun EmptyDockSlotTile(
                 modifier = Modifier.size(metrics.iconSize * 0.5f),
             )
         }
-        if (showLabel) {
+        if (reserveLabelSpace) {
             Spacer(modifier = Modifier.height(metrics.labelGap))
             Spacer(modifier = Modifier.height(metrics.labelHeight))
         }
