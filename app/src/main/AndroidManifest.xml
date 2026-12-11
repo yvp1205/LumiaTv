@@ -37,6 +37,9 @@
             <action android:name="tv.projectivy.plugin.wallpaper.WALLPAPER_PROVIDER" />
         </intent>
         <intent>
+            <action android:name="tv.projectivy.plugin.wallpaperprovider.WALLPAPER_PROVIDER" />
+        </intent>
+        <intent>
             <action android:name="android.settings.SETTINGS" />
         </intent>
         <intent>

@@ -69,6 +69,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -423,10 +428,11 @@ fun CustomizeScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = stringResource(R.string.pref_backdrop_dim),
@@ -435,10 +441,53 @@ fun CustomizeScreen(
                         )
                         Text(
                             text = "${(uiState.liveBackdropDimming * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+
+                    // TV D-pad focusable quick presets + -5% / +5% step buttons
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DimmingStepChip(
+                            label = "−5%",
+                            selected = false,
+                            onClick = {
+                                val next = (uiState.liveBackdropDimming - 0.05f).coerceIn(0f, 0.92f)
+                                onBackdropDimmingCommit(next)
+                            },
+                            modifier = Modifier.testTag("dimming_minus_5"),
+                        )
+
+                        val presets = listOf(0f, 0.20f, 0.35f, 0.50f, 0.70f, 0.85f)
+                        presets.forEach { preset ->
+                            val pct = (preset * 100).roundToInt()
+                            val isClose = kotlin.math.abs(uiState.liveBackdropDimming - preset) < 0.03f
+                            DimmingStepChip(
+                                label = "$pct%",
+                                selected = isClose,
+                                onClick = { onBackdropDimmingCommit(preset) },
+                                modifier = Modifier.testTag("dimming_preset_$pct"),
+                            )
+                        }
+
+                        DimmingStepChip(
+                            label = "+5%",
+                            selected = false,
+                            onClick = {
+                                val next = (uiState.liveBackdropDimming + 0.05f).coerceIn(0f, 0.92f)
+                                onBackdropDimmingCommit(next)
+                            },
+                            modifier = Modifier.testTag("dimming_plus_5"),
+                        )
+                    }
+
                     Slider(
                         value = uiState.liveBackdropDimming,
                         onValueChange = onBackdropDimmingPreview,
@@ -446,7 +495,27 @@ fun CustomizeScreen(
                             onBackdropDimmingCommit(uiState.liveBackdropDimming)
                         },
                         valueRange = 0f..0.92f,
-                        modifier = Modifier.testTag("slider_backdrop_dimming"),
+                        modifier = Modifier
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.DirectionLeft -> {
+                                            val next = (uiState.liveBackdropDimming - 0.05f).coerceIn(0f, 0.92f)
+                                            onBackdropDimmingCommit(next)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            val next = (uiState.liveBackdropDimming + 0.05f).coerceIn(0f, 0.92f)
+                                            onBackdropDimmingCommit(next)
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                } else {
+                                    false
+                                }
+                            }
+                            .testTag("slider_backdrop_dimming"),
                     )
                 }
             }
@@ -759,6 +828,54 @@ private fun WallpaperPluginRow(
 }
 
 @Composable
+private fun DimmingStepChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = when {
+            isFocused -> Color.White
+            selected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        border = BorderStroke(
+            width = if (isFocused || selected) 2.dp else 1.dp,
+            color = when {
+                isFocused -> Color.White
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = modifier
+            .height(44.dp)
+            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp),
+        ) {
+            val fg = when {
+                isFocused -> Color(0xFF07090F)
+                selected -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SectionContainer(
     title: String,
     icon: ImageVector,
@@ -766,7 +883,7 @@ private fun SectionContainer(
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.48f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth(),
     ) {

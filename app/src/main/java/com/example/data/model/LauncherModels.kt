@@ -67,6 +67,7 @@ data class WallpaperPluginInfo(
     val displayName: String,
     val settingsActivity: String?,
     val iconBitmap: ImageBitmap?,
+    val action: String = "tv.projectivy.plugin.WALLPAPER_PROVIDER",
 )
 
 data class PluginWallpaperItem(

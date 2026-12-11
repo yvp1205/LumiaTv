@@ -298,6 +298,7 @@ private fun PluginVideoBackdrop(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var mediaPlayerRef by remember(uriString) { mutableStateOf<MediaPlayer?>(null) }
+    var surfaceRef by remember(uriString) { mutableStateOf<Surface?>(null) }
 
     DisposableEffect(lifecycleOwner, uriString) {
         val observer = LifecycleEventObserver { _, event ->
@@ -316,6 +317,8 @@ private fun PluginVideoBackdrop(
                 runCatching { mp.release() }
             }
             mediaPlayerRef = null
+            surfaceRef?.release()
+            surfaceRef = null
         }
     }
 
@@ -331,9 +334,17 @@ private fun PluginVideoBackdrop(
                             height: Int,
                         ) {
                             val player = MediaPlayer()
+                            val surface = Surface(surfaceTexture)
                             mediaPlayerRef = player
+                            surfaceRef = surface
                             runCatching {
-                                player.setSurface(Surface(surfaceTexture))
+                                player.setAudioAttributes(
+                                    android.media.AudioAttributes.Builder()
+                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                                        .build()
+                                )
+                                player.setSurface(surface)
                                 player.setDataSource(context, Uri.parse(uriString))
                                 player.isLooping = true
                                 player.setVolume(0f, 0f)
@@ -384,6 +395,8 @@ private fun PluginVideoBackdrop(
                                 runCatching { mp.release() }
                             }
                             mediaPlayerRef = null
+                            surfaceRef?.release()
+                            surfaceRef = null
                             return true
                         }
 

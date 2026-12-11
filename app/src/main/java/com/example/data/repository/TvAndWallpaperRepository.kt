@@ -108,6 +108,7 @@ class TvAndWallpaperRepository(private val context: Context) {
         val actions = listOf(
             "tv.projectivy.plugin.WALLPAPER_PROVIDER",
             "tv.projectivy.plugin.wallpaper.WALLPAPER_PROVIDER",
+            "tv.projectivy.plugin.wallpaperprovider.WALLPAPER_PROVIDER",
         )
         val seenPackages = linkedMapOf<String, WallpaperPluginInfo>()
 
@@ -135,134 +136,251 @@ class TvAndWallpaperRepository(private val context: Context) {
                     displayName = label,
                     settingsActivity = settingsActivity,
                     iconBitmap = iconBitmap,
+                    action = action,
                 )
             }
         }
         seenPackages.values.toList().sortedBy { it.displayName.lowercase() }
     }
 
+    private data class PluginQueryResult(
+        val items: List<PluginWallpaperItem>,
+        val diagnostic: String,
+    )
+
     suspend fun fetchPluginWallpapers(plugin: WallpaperPluginInfo): Result<List<PluginWallpaperItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val items = withTimeoutOrNull(8_000L) {
+                val queryResult = withTimeoutOrNull(10_000L) {
                     bindAndQueryPlugin(plugin)
                 } ?: throw IllegalStateException("Timed out connecting to ${plugin.displayName}")
 
-                if (items.isEmpty()) {
+                if (queryResult.items.isEmpty()) {
                     throw IllegalStateException(
-                        "No wallpapers returned by ${plugin.displayName}. Open Plugin Settings to configure sources."
+                        "No wallpapers returned by ${plugin.displayName} (${queryResult.diagnostic}). Open Plugin Settings to configure sources."
                     )
                 }
-                items
+                queryResult.items
             }
         }
 
-    private suspend fun bindAndQueryPlugin(plugin: WallpaperPluginInfo): List<PluginWallpaperItem> =
-        suspendCancellableCoroutine { cont ->
-            var connection: ServiceConnection? = null
-            var isBound = false
+    private suspend fun bindAndQueryPlugin(plugin: WallpaperPluginInfo): PluginQueryResult {
+        val actionsToTry = listOf(
+            plugin.action,
+            "tv.projectivy.plugin.WALLPAPER_PROVIDER",
+            "tv.projectivy.plugin.wallpaper.WALLPAPER_PROVIDER",
+            null,
+        ).distinct()
 
-            fun safeUnbind() {
-                if (isBound && connection != null) {
-                    isBound = false
-                    runCatching { context.unbindService(connection!!) }
-                }
-            }
+        var lastDiag = "bindNotStarted"
+        for (action in actionsToTry) {
+            val result = bindOnceWithAction(plugin, action)
+            if (result.items.isNotEmpty()) return result
+            lastDiag = result.diagnostic
+            // If service connected and transacted, no need to retry different intent actions
+            if (lastDiag.startsWith("tx:")) break
+        }
+        return PluginQueryResult(emptyList(), lastDiag)
+    }
 
-            cont.invokeOnCancellation { safeUnbind() }
+    private suspend fun bindOnceWithAction(
+        plugin: WallpaperPluginInfo,
+        action: String?,
+    ): PluginQueryResult = suspendCancellableCoroutine { cont ->
+        var connection: ServiceConnection? = null
+        var isBound = false
 
-            connection = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    try {
-                        val items = if (service != null) {
-                            queryBinderForWallpapers(service, plugin.packageName)
-                        } else {
-                            emptyList()
-                        }
-                        safeUnbind()
-                        if (cont.isActive) cont.resume(items)
-                    } catch (_: Throwable) {
-                        safeUnbind()
-                        if (cont.isActive) cont.resume(emptyList())
-                    }
-                }
-
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    if (cont.isActive) cont.resume(emptyList())
-                }
-
-                override fun onBindingDied(name: ComponentName?) {
-                    safeUnbind()
-                    if (cont.isActive) cont.resume(emptyList())
-                }
-
-                override fun onNullBinding(name: ComponentName?) {
-                    safeUnbind()
-                    if (cont.isActive) cont.resume(emptyList())
-                }
-            }
-
-            val intent = Intent("tv.projectivy.plugin.WALLPAPER_PROVIDER").apply {
-                component = ComponentName(plugin.packageName, plugin.serviceName)
-            }
-
-            isBound = runCatching {
-                context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-            }.getOrDefault(false)
-
-            if (!isBound && cont.isActive) {
-                cont.resume(emptyList())
+        fun safeUnbind() {
+            if (isBound && connection != null) {
+                isBound = false
+                runCatching { context.unbindService(connection!!) }
             }
         }
 
-    private fun queryBinderForWallpapers(binder: IBinder, pluginPackage: String): List<PluginWallpaperItem> {
+        cont.invokeOnCancellation { safeUnbind() }
+
+        connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val result = if (service != null) {
+                    runCatching { queryBinderForWallpapers(service, plugin.packageName) }
+                        .getOrElse { PluginQueryResult(emptyList(), "txErr=${it.javaClass.simpleName}") }
+                } else {
+                    PluginQueryResult(emptyList(), "nullBinder")
+                }
+                safeUnbind()
+                if (cont.isActive) cont.resume(result)
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                if (cont.isActive) cont.resume(PluginQueryResult(emptyList(), "serviceDisconnected"))
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                safeUnbind()
+                if (cont.isActive) cont.resume(PluginQueryResult(emptyList(), "bindingDied"))
+            }
+
+            override fun onNullBinding(name: ComponentName?) {
+                safeUnbind()
+                if (cont.isActive) cont.resume(PluginQueryResult(emptyList(), "nullBinding:${action ?: "noAction"}"))
+            }
+        }
+
+        val intent = Intent().apply {
+            if (action != null) this.action = action
+            component = ComponentName(plugin.packageName, plugin.serviceName)
+        }
+
+        isBound = runCatching {
+            context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+
+        if (!isBound && cont.isActive) {
+            cont.resume(PluginQueryResult(emptyList(), "bindReturnedFalse:${action ?: "noAction"}"))
+        }
+    }
+
+    private enum class EventParcelMode(val id: String) {
+        EVENT_TYPE_1("int1"),
+        EVENT_TYPE_0("int0"),
+        NULL_EVENT("null"),
+        TAG_TIME_ELAPSED_CAMEL("strTimeElapsed"),
+        TAG_TIME_ELAPSED_ENUM("strTIME_ELAPSED"),
+        TAG_FQCN_EVENT("strFqcn"),
+        EVENT_TYPE_1_EXTRA_0("int1_0"),
+        EVENT_TYPE_2("int2"),
+        EVENT_TYPE_16("int16"),
+        NO_ARGS("noArgs"),
+    }
+
+    private fun queryBinderForWallpapers(binder: IBinder, pluginPackage: String): PluginQueryResult {
         val descriptor = runCatching { binder.interfaceDescriptor }.getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "tv.projectivy.plugin.wallpaper_provider.interfaces.IWallpaperProviderService"
+            ?: "tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService"
 
-        // Attempt 1: getWallpapers(null) - safe across all Event parcelable versions
-        val firstPass = transactGetWallpapers(binder, descriptor, writeNonNullEvent = false, pluginPackage)
-        if (firstPass.isNotEmpty()) return firstPass
+        val descriptors = listOf(
+            descriptor,
+            "tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService",
+            "tv.projectivy.plugin.wallpaper_provider.interfaces.IWallpaperProviderService",
+        ).distinct()
 
-        // Attempt 2: getWallpapers(Event(eventType = 0)) for plugins that expect non-null Event
-        return transactGetWallpapers(binder, descriptor, writeNonNullEvent = true, pluginPackage)
+        val txCodes = listOf(
+            IBinder.FIRST_CALL_TRANSACTION,
+            IBinder.FIRST_CALL_TRANSACTION + 1,
+            IBinder.FIRST_CALL_TRANSACTION + 2,
+        )
+
+        val diagParts = mutableListOf<String>()
+
+        for (desc in descriptors) {
+            for (txCode in txCodes) {
+                for (mode in EventParcelMode.entries) {
+                    val outcome = transactGetWallpapers(
+                        binder = binder,
+                        descriptor = desc,
+                        txCode = txCode,
+                        mode = mode,
+                        pluginPackage = pluginPackage,
+                    )
+                    if (outcome.items.isNotEmpty()) {
+                        return outcome
+                    }
+                    if (diagParts.size < 4) {
+                        diagParts.add(outcome.diagnostic)
+                    }
+                }
+            }
+            // If primary interfaceDescriptor connected cleanly, don't loop redundant descriptors
+            if (desc == descriptor) break
+        }
+
+        return PluginQueryResult(
+            items = emptyList(),
+            diagnostic = "tx:desc=${descriptor.substringAfterLast('.')} ${diagParts.joinToString(",")}",
+        )
     }
 
     private fun transactGetWallpapers(
         binder: IBinder,
         descriptor: String,
-        writeNonNullEvent: Boolean,
+        txCode: Int,
+        mode: EventParcelMode,
         pluginPackage: String,
-    ): List<PluginWallpaperItem> {
+    ): PluginQueryResult {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
             data.writeInterfaceToken(descriptor)
-            if (writeNonNullEvent) {
-                data.writeInt(1) // non-null Event
-                data.writeInt(0) // default eventType
-            } else {
-                data.writeInt(0) // null Event
+            when (mode) {
+                EventParcelMode.EVENT_TYPE_1 -> {
+                    data.writeInt(1)
+                    data.writeInt(1)
+                }
+                EventParcelMode.EVENT_TYPE_0 -> {
+                    data.writeInt(1)
+                    data.writeInt(0)
+                }
+                EventParcelMode.NULL_EVENT -> {
+                    data.writeInt(0)
+                }
+                EventParcelMode.TAG_TIME_ELAPSED_CAMEL -> {
+                    data.writeInt(1)
+                    data.writeString("TimeElapsed")
+                }
+                EventParcelMode.TAG_TIME_ELAPSED_ENUM -> {
+                    data.writeInt(1)
+                    data.writeString("TIME_ELAPSED")
+                }
+                EventParcelMode.TAG_FQCN_EVENT -> {
+                    data.writeInt(1)
+                    data.writeString("tv.projectivy.plugin.wallpaperprovider.api.Event\$TimeElapsed")
+                }
+                EventParcelMode.EVENT_TYPE_1_EXTRA_0 -> {
+                    data.writeInt(1)
+                    data.writeInt(1)
+                    data.writeInt(0)
+                }
+                EventParcelMode.EVENT_TYPE_2 -> {
+                    data.writeInt(1)
+                    data.writeInt(2)
+                }
+                EventParcelMode.EVENT_TYPE_16 -> {
+                    data.writeInt(1)
+                    data.writeInt(16)
+                }
+                EventParcelMode.NO_ARGS -> Unit
             }
-            val ok = binder.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
-            if (!ok) return emptyList()
 
-            val exceptionCode = runCatching {
+            val ok = binder.transact(txCode, data, reply, 0)
+            if (!ok) {
+                return PluginQueryResult(emptyList(), "c$txCode/${mode.id}=!ok")
+            }
+
+            val exceptionErr = runCatching {
                 reply.readException()
-                0
-            }.getOrElse { -1 }
-            if (exceptionCode != 0) return emptyList()
+                null
+            }.getOrElse { it.javaClass.simpleName }
+
+            if (exceptionErr != null) {
+                return PluginQueryResult(emptyList(), "c$txCode/${mode.id}=$exceptionErr")
+            }
 
             val marshalled = reply.marshall()
             val uris = extractUrisFromParcelBytes(marshalled)
-            uris.map { uri ->
+            if (uris.isEmpty()) {
+                return PluginQueryResult(emptyList(), "c$txCode/${mode.id}=0uris(${marshalled.size}B)")
+            }
+
+            val items = uris.map { rawUri ->
+                val normalized = if (rawUri.startsWith("/")) "file://$rawUri" else rawUri
                 PluginWallpaperItem(
-                    uri = uri,
-                    isVideo = isVideoUri(uri, pluginPackage),
+                    uri = normalized,
+                    isVideo = isVideoUri(normalized, pluginPackage),
                 )
             }
-        } catch (_: Throwable) {
-            emptyList()
+            PluginQueryResult(items, "ok")
+        } catch (t: Throwable) {
+            PluginQueryResult(emptyList(), "c$txCode/${mode.id}=${t.javaClass.simpleName}")
         } finally {
             data.recycle()
             reply.recycle()
@@ -270,7 +388,7 @@ class TvAndWallpaperRepository(private val context: Context) {
     }
 
     private fun extractUrisFromParcelBytes(bytes: ByteArray): List<String> {
-        if (bytes.size < 16) return emptyList()
+        if (bytes.size < 12) return emptyList()
         val found = linkedSetOf<String>()
         val prefixes = listOf(
             "https://",
@@ -278,38 +396,49 @@ class TvAndWallpaperRepository(private val context: Context) {
             "content://",
             "file://",
             "android.resource://",
+            "smb://",
+            "dav://",
+            "rtsp://",
+            "/storage/",
+            "/sdcard/",
+            "/mnt/",
         )
 
+        // Pass 1: Scan UTF-16LE across all byte offsets (standard Parcel.writeString)
         var i = 0
-        while (i <= bytes.size - 16) {
+        while (i <= bytes.size - 12) {
+            var matched = false
             for (prefix in prefixes) {
                 if (matchesUtf16LePrefix(bytes, i, prefix)) {
                     val uri = readUtf16LeString(bytes, i)
-                    if (uri.length > prefix.length + 2) {
+                    if (uri.length > prefix.length + 1) {
                         found.add(uri)
                         i += uri.length * 2
+                        matched = true
                     }
                     break
                 }
             }
-            i += 2
+            if (!matched) i++
         }
 
-        // Also scan odd alignment in case a prior field shifted parcel alignment
+        // Pass 2: Scan UTF-8 if nothing found in UTF-16LE (Parcel.writeString8 / JSON string)
         if (found.isEmpty()) {
-            var j = 1
-            while (j <= bytes.size - 16) {
+            var k = 0
+            while (k <= bytes.size - 8) {
+                var matched = false
                 for (prefix in prefixes) {
-                    if (matchesUtf16LePrefix(bytes, j, prefix)) {
-                        val uri = readUtf16LeString(bytes, j)
-                        if (uri.length > prefix.length + 2) {
+                    if (matchesUtf8Prefix(bytes, k, prefix)) {
+                        val uri = readUtf8String(bytes, k)
+                        if (uri.length > prefix.length + 1) {
                             found.add(uri)
-                            j += uri.length * 2
+                            k += uri.length
+                            matched = true
                         }
                         break
                     }
                 }
-                j += 2
+                if (!matched) k++
             }
         }
         return found.toList()
@@ -335,6 +464,26 @@ class TvAndWallpaperRepository(private val context: Context) {
             if (ch == 0 || ch < 0x20 || ch == 0xFFFF || sb.length > 1024) break
             sb.append(ch.toChar())
             pos += 2
+        }
+        return sb.toString().trim()
+    }
+
+    private fun matchesUtf8Prefix(bytes: ByteArray, offset: Int, prefix: String): Boolean {
+        if (offset + prefix.length > bytes.size) return false
+        for (idx in prefix.indices) {
+            if ((bytes[offset + idx].toInt() and 0xFF) != prefix[idx].code) return false
+        }
+        return true
+    }
+
+    private fun readUtf8String(bytes: ByteArray, startOffset: Int): String {
+        val sb = StringBuilder()
+        var pos = startOffset
+        while (pos < bytes.size) {
+            val b = bytes[pos].toInt() and 0xFF
+            if (b == 0 || b < 0x20 || b == 0x22 || b == 0x27 || b > 0x7E || sb.length > 1024) break
+            sb.append(b.toChar())
+            pos++
         }
         return sb.toString().trim()
     }
