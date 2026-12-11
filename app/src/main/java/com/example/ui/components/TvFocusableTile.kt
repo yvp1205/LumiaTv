@@ -49,7 +49,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,7 +75,7 @@ data class TvCardMetrics(
         /**
          * Base spec at 6 cards per row:
          * - Card: 180 x 101 dp (~16:9, ratio 1.78)
-         * - Label below card: 180 x 22 dp positioned 108 dp from top (101 + 7 dp gap)
+         * - Grid label below card: 180 x 22 dp positioned 108 dp from top (101 + 7 dp gap)
          * - Icon inside card: 48 x 48 dp
          * Scales proportionally when dock/grid columns are set between 4 and 8,
          * while capping to availableWidth so tiles never overflow narrower viewports.
@@ -151,22 +150,6 @@ fun TvAppTile(
         label = "tvTileBorderColor",
     )
 
-    // Dock cards hide name labels by default (alpha = 0.0) and fade in with a -6 dp upward shift on focus/hover
-    val hoverLabelAlpha by animateFloatAsState(
-        targetValue = if (!isDockCard || isHighlighted) 1f else 0f,
-        label = "dockHoverLabelAlpha",
-    )
-
-    val hoverLabelTranslationY by animateDpAsState(
-        targetValue = if (isDockCard && isHighlighted) (-6).dp else 0.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "dockHoverLabelTranslationY",
-    )
-
-    val density = LocalDensity.current
     val cardScaleRatio = metrics.cardWidth / 180.dp
     val cardShape = RoundedCornerShape(
         if (isDockCard) 16.dp else 14.dp
@@ -290,32 +273,28 @@ fun TvAppTile(
             }
         }
 
-        if (isDockCard || showLabel) {
+        // Only non-dock cards show name labels underneath; dock cards show their name above the dock
+        if (!isDockCard && showLabel) {
             Spacer(modifier = Modifier.height(metrics.labelGap))
             Box(
                 modifier = Modifier
-                    .size(width = metrics.cardWidth, height = metrics.labelHeight)
-                    .graphicsLayer {
-                        alpha = hoverLabelAlpha
-                        translationY = with(density) { hoverLabelTranslationY.toPx() }
-                    },
+                    .size(width = metrics.cardWidth, height = metrics.labelHeight),
                 contentAlignment = Alignment.Center,
             ) {
-                val baseFontSp = if (isDockCard) 14f else 13f
-                val scaledFontSp = (baseFontSp * cardScaleRatio).coerceIn(10f, 18f)
+                val scaledFontSp = (14f * cardScaleRatio).coerceIn(10f, 18f)
                 Text(
                     text = app.label,
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontSize = scaledFontSp.sp,
                     ),
                     fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.78f),
+                    color = if (isHighlighted) Color.White else Color.White.copy(alpha = 0.80f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (isDockCard) 10.dp else 4.dp),
+                        .padding(horizontal = 6.dp),
                 )
             }
         }
@@ -325,7 +304,7 @@ fun TvAppTile(
 @Composable
 fun EmptyDockSlotTile(
     metrics: TvCardMetrics,
-    reserveLabelSpace: Boolean = true,
+    reserveLabelSpace: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(16.dp)

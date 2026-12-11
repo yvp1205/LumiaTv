@@ -1,13 +1,10 @@
 package com.example
 
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Surface
-import android.view.TextureView
+import android.view.ViewGroup
+import androidx.annotation.OptIn
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -37,6 +34,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -150,6 +155,8 @@ private fun LuminaLauncherRoot(
                         isCompactWidth = isCompactWidth,
                         onLaunchApp = viewModel::launchApp,
                         onOpenMenu = viewModel::openActionMenu,
+                        onToggleFullScreenApps = viewModel::toggleFullScreenAppsMode,
+                        onExitFullScreenApps = viewModel::exitFullScreenAppsMode,
                         onOpenInputs = viewModel::openInputsDialog,
                         onOpenWifi = viewModel::openWifiDialog,
                         onOpenCustomize = { viewModel.selectTab(LauncherTab.CUSTOMIZE) },
@@ -289,6 +296,7 @@ private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun PluginVideoBackdrop(
     uriString: String,
@@ -296,28 +304,46 @@ private fun PluginVideoBackdrop(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var mediaPlayerRef by remember(uriString) { mutableStateOf<MediaPlayer?>(null) }
-    var surfaceRef by remember(uriString) { mutableStateOf<Surface?>(null) }
 
-    DisposableEffect(lifecycleOwner, uriString) {
+    val exoPlayer = remember(uriString) {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                2_500, // minBufferMs
+                12_000, // maxBufferMs
+                400, // bufferForPlaybackMs - fast startup for Aerial video streams
+                1_000, // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                playWhenReady = true
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        onVideoError()
+                    }
+                })
+                setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
+                prepare()
+            }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
-            val mp = mediaPlayerRef ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> runCatching { if (mp.isPlaying) mp.pause() }
-                Lifecycle.Event.ON_RESUME -> runCatching { mp.start() }
+                Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+                Lifecycle.Event.ON_RESUME -> exoPlayer.play()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mediaPlayerRef?.let { mp ->
-                runCatching { mp.stop() }
-                runCatching { mp.release() }
-            }
-            mediaPlayerRef = null
-            surfaceRef?.release()
-            surfaceRef = null
+            exoPlayer.release()
         }
     }
 
@@ -325,82 +351,20 @@ private fun PluginVideoBackdrop(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                TextureView(ctx).apply {
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(
-                            surfaceTexture: SurfaceTexture,
-                            width: Int,
-                            height: Int,
-                        ) {
-                            val player = MediaPlayer()
-                            val surface = Surface(surfaceTexture)
-                            mediaPlayerRef = player
-                            surfaceRef = surface
-                            runCatching {
-                                player.setAudioAttributes(
-                                    android.media.AudioAttributes.Builder()
-                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
-                                        .build()
-                                )
-                                player.setSurface(surface)
-                                player.setDataSource(context, Uri.parse(uriString))
-                                player.isLooping = true
-                                player.setVolume(0f, 0f)
-                                player.setOnVideoSizeChangedListener { _, videoW, videoH ->
-                                    if (videoW > 0 && videoH > 0 && this@apply.width > 0 && this@apply.height > 0) {
-                                        val viewW = this@apply.width.toFloat()
-                                        val viewH = this@apply.height.toFloat()
-                                        val scaleX: Float
-                                        val scaleY: Float
-                                        val videoRatio = videoW.toFloat() / videoH.toFloat()
-                                        val viewRatio = viewW / viewH
-                                        if (videoRatio > viewRatio) {
-                                            scaleX = videoRatio / viewRatio
-                                            scaleY = 1f
-                                        } else {
-                                            scaleX = 1f
-                                            scaleY = viewRatio / videoRatio
-                                        }
-                                        val matrix = Matrix()
-                                        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
-                                        setTransform(matrix)
-                                    }
-                                }
-                                player.setOnPreparedListener { mp ->
-                                    mp.setVolume(0f, 0f)
-                                    mp.isLooping = true
-                                    mp.start()
-                                }
-                                player.setOnErrorListener { _, _, _ ->
-                                    onVideoError()
-                                    true
-                                }
-                                player.prepareAsync()
-                            }.onFailure {
-                                onVideoError()
-                            }
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(
-                            surface: SurfaceTexture,
-                            width: Int,
-                            height: Int,
-                        ) = Unit
-
-                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                            mediaPlayerRef?.let { mp ->
-                                runCatching { mp.stop() }
-                                runCatching { mp.release() }
-                            }
-                            mediaPlayerRef = null
-                            surfaceRef?.release()
-                            surfaceRef = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                    }
+                PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    player = exoPlayer
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
                 }
             },
         )

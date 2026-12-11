@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -56,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +88,6 @@ import com.example.ui.components.TvAppTile
 import com.example.ui.components.TvCardMetrics
 import com.example.ui.viewmodel.LauncherUiState
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -101,6 +99,8 @@ fun HomeLauncherScreen(
     isCompactWidth: Boolean,
     onLaunchApp: (String) -> Unit,
     onOpenMenu: (String) -> Unit,
+    onToggleFullScreenApps: () -> Unit,
+    onExitFullScreenApps: () -> Unit,
     onOpenInputs: () -> Unit,
     onOpenWifi: () -> Unit,
     onOpenCustomize: () -> Unit,
@@ -113,8 +113,11 @@ fun HomeLauncherScreen(
 ) {
     val gridColumns = uiState.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
 
+    BackHandler(enabled = uiState.isFullScreenAppsMode) {
+        onExitFullScreenApps()
+    }
+
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val firstDockFocusRequester = remember { FocusRequester() }
     var requestedInitialFocus by remember { mutableStateOf(false) }
     var focusedDockPackage by remember { mutableStateOf<String?>(null) }
@@ -148,8 +151,11 @@ fun HomeLauncherScreen(
         }
     }
 
-    LaunchedEffect(uiState.dockApps.size, uiState.remainingAppsAZ.size) {
-        if (!requestedInitialFocus && (uiState.dockApps.isNotEmpty() || uiState.remainingAppsAZ.isNotEmpty())) {
+    LaunchedEffect(uiState.dockApps.size, uiState.remainingAppsAZ.size, uiState.isFullScreenAppsMode) {
+        if (!uiState.isFullScreenAppsMode &&
+            !requestedInitialFocus &&
+            (uiState.dockApps.isNotEmpty() || uiState.remainingAppsAZ.isNotEmpty())
+        ) {
             requestedInitialFocus = true
             runCatching { firstDockFocusRequester.requestFocus() }
         }
@@ -183,19 +189,38 @@ fun HomeLauncherScreen(
             cardMetrics.horizontalGap * (gridColumns - 1)
         val dockOuterWidth = rowWidth + dockInnerHorizontalPadding * 2
 
-        // Maintain ~465 dp ambient stage above dock on TV screens
-        val ambientStageHeight = if (isCompactWidth) {
-            244.dp
-        } else {
-            minOf(465.dp, (maxHeight - cardMetrics.totalTileHeight - 40.dp).coerceAtLeast(248.dp))
+        if (uiState.isFullScreenAppsMode) {
+            FullScreenAllAppsView(
+                uiState = uiState,
+                gridColumns = gridColumns,
+                cardMetrics = cardMetrics,
+                rowWidth = rowWidth,
+                horizontalPadding = horizontalPadding,
+                isCompact = isCompactWidth,
+                onExitFullScreen = onToggleFullScreenApps,
+                onOpenInputs = onOpenInputs,
+                onOpenWifi = onOpenWifi,
+                onOpenCustomize = onOpenCustomize,
+                onOpenSystemSettings = onOpenSystemSettings,
+                onLaunchApp = onLaunchApp,
+                onOpenMenu = onOpenMenu,
+            )
+            return@BoxWithConstraints
         }
+
+        val topContentPadding = if (isCompactWidth) 10.dp else 18.dp
+        val topRowPeekHeight = (cardMetrics.cardHeight * 0.65f).coerceIn(52.dp, 88.dp)
+        val dockHeightEstimate = cardMetrics.cardHeight + 24.dp // 12dp top & bottom padding, zero label below dock
+        val reservedBelowStage = 12.dp + dockHeightEstimate + 12.dp + 28.dp + 10.dp + topRowPeekHeight
+        val ambientStageHeight = (maxHeight - topContentPadding - reservedBelowStage)
+            .coerceIn(150.dp, 415.dp)
 
         val appRows = remember(uiState.remainingAppsAZ, gridColumns) {
             uiState.remainingAppsAZ.chunked(gridColumns)
         }
 
         PositionFocusedItemInLazyLayout(
-            parentFraction = if (isCompactWidth) 0.18f else 0.56f,
+            parentFraction = if (isCompactWidth) 0.18f else 0.52f,
         ) {
             LazyColumn(
                 state = listState,
@@ -205,15 +230,15 @@ fun HomeLauncherScreen(
                 contentPadding = PaddingValues(
                     start = horizontalPadding,
                     end = horizontalPadding,
-                    top = if (isCompactWidth) 12.dp else 20.dp,
+                    top = topContentPadding,
                     bottom = 48.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Upper Ambient Stage:
-                // - Right Corner: Transparent Quick Action Icons (hover shows name below icon)
-                // - Right End below icons: Weather widget (14 sp transparent) in front of 52 sp Clock + 14 sp Date
+                // - Left End: Weather widget (14sp transparent) in front of Clock (52sp) + Date (14sp)
+                // - Right End: Transparent Quick Action Icons (hover shows name below icon)
                 // - Bottom of stage (above dock): Focused dock app name
                 item(key = "home_ambient_stage") {
                     HomeAmbientStage(
@@ -222,12 +247,7 @@ fun HomeLauncherScreen(
                         dockOuterWidth = dockOuterWidth,
                         minStageHeight = ambientStageHeight,
                         isCompact = isCompactWidth,
-                        onHomeClick = {
-                            scope.launch {
-                                listState.animateScrollToItem(0)
-                                runCatching { firstDockFocusRequester.requestFocus() }
-                            }
-                        },
+                        onHomeClick = onToggleFullScreenApps,
                         onOpenInputs = onOpenInputs,
                         onOpenWifi = onOpenWifi,
                         onOpenCustomize = onOpenCustomize,
@@ -244,7 +264,7 @@ fun HomeLauncherScreen(
                     )
                 }
 
-                // Apple TV-style Frosted Glass Dock (labels hidden at rest; fade in on focus/hover with -6dp lift)
+                // Apple TV-style Frosted Glass Dock (no labels below dock cards; compact dock height)
                 item(key = "apple_tv_dock") {
                     AppleTvDock(
                         dockApps = uiState.dockApps,
@@ -268,7 +288,7 @@ fun HomeLauncherScreen(
                     Row(
                         modifier = Modifier
                             .width(rowWidth)
-                            .padding(top = 6.dp),
+                            .padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -332,6 +352,133 @@ fun HomeLauncherScreen(
 }
 
 @Composable
+private fun FullScreenAllAppsView(
+    uiState: LauncherUiState,
+    gridColumns: Int,
+    cardMetrics: TvCardMetrics,
+    rowWidth: Dp,
+    horizontalPadding: Dp,
+    isCompact: Boolean,
+    onExitFullScreen: () -> Unit,
+    onOpenInputs: () -> Unit,
+    onOpenWifi: () -> Unit,
+    onOpenCustomize: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+    onLaunchApp: (String) -> Unit,
+    onOpenMenu: (String) -> Unit,
+) {
+    val allRows = remember(uiState.allVisibleAppsAZ, gridColumns) {
+        uiState.allVisibleAppsAZ.chunked(gridColumns)
+    }
+    val firstAppFocusRequester = remember { FocusRequester() }
+    var requestedFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(allRows.size) {
+        if (!requestedFocus && allRows.isNotEmpty()) {
+            requestedFocus = true
+            runCatching { firstAppFocusRequester.requestFocus() }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF07090F).copy(alpha = 0.36f))
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = if (isCompact) 12.dp else 18.dp,
+            )
+            .testTag("fullscreen_all_apps_view"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.section_all_apps_az),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.85f),
+                            offset = Offset(0f, 2f),
+                            blurRadius = 8f,
+                        ),
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+                Text(
+                    text = "(${uiState.allVisibleAppsAZ.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White.copy(alpha = 0.68f),
+                )
+            }
+
+            Box(
+                modifier = if (isCompact) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                QuickActionIconRow(
+                    activeTab = LauncherTab.HOME,
+                    networkStatus = uiState.networkStatus,
+                    onHomeClick = onExitFullScreen,
+                    onOpenInputs = onOpenInputs,
+                    onOpenWifi = onOpenWifi,
+                    onOpenCustomize = onOpenCustomize,
+                    onOpenSystemSettings = onOpenSystemSettings,
+                )
+            }
+        }
+
+        PositionFocusedItemInLazyLayout(
+            parentFraction = 0.3f,
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                itemsIndexed(
+                    items = allRows,
+                    key = { _, row -> row.joinToString("|") { it.packageName } },
+                ) { rowIdx, rowApps ->
+                    Row(
+                        modifier = Modifier
+                            .width(rowWidth)
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(cardMetrics.horizontalGap),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        rowApps.forEachIndexed { colIdx, app ->
+                            TvAppTile(
+                                app = app,
+                                metrics = cardMetrics,
+                                showLabel = uiState.preferences.showAppLabels,
+                                isDockCard = false,
+                                onLaunch = { onLaunchApp(app.packageName) },
+                                onOpenMenu = { onOpenMenu(app.packageName) },
+                                modifier = if (rowIdx == 0 && colIdx == 0) {
+                                    Modifier.focusRequester(firstAppFocusRequester)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeAmbientStage(
     uiState: LauncherUiState,
     focusedDockAppLabel: String?,
@@ -374,16 +521,79 @@ private fun HomeAmbientStage(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Right corner cluster: Icons at top -> Weather in front of Clock + Date right below
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = if (isCompact) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
-                contentAlignment = Alignment.CenterEnd,
+        if (isCompact) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    QuickActionIconRow(
+                        activeTab = LauncherTab.HOME,
+                        networkStatus = uiState.networkStatus,
+                        onHomeClick = onHomeClick,
+                        onOpenInputs = onOpenInputs,
+                        onOpenWifi = onOpenWifi,
+                        onOpenCustomize = onOpenCustomize,
+                        onOpenSystemSettings = onOpenSystemSettings,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LeftClockAndDate(
+                        clockDigits = clockDigits,
+                        clockAmPm = clockAmPm,
+                        dateText = dateText,
+                    )
+                    HomeWeatherWidget(
+                        weatherInfo = uiState.weatherInfo,
+                        useFahrenheit = uiState.preferences.useFahrenheit,
+                        hasLocationPermission = uiState.hasLocationPermission,
+                        manualCity = uiState.preferences.manualWeatherCity,
+                        isLoading = uiState.isLoadingWeather,
+                        error = uiState.weatherError,
+                        onEnableLocation = onRequestLocationPermission,
+                        onRefresh = onRefreshWeather,
+                    )
+                }
+            }
+        } else {
+            // Left end: Weather directly in front of Clock & Date | Right end: Transparent Quick Action Icons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    HomeWeatherWidget(
+                        weatherInfo = uiState.weatherInfo,
+                        useFahrenheit = uiState.preferences.useFahrenheit,
+                        hasLocationPermission = uiState.hasLocationPermission,
+                        manualCity = uiState.preferences.manualWeatherCity,
+                        isLoading = uiState.isLoadingWeather,
+                        error = uiState.weatherError,
+                        onEnableLocation = onRequestLocationPermission,
+                        onRefresh = onRefreshWeather,
+                    )
+
+                    LeftClockAndDate(
+                        clockDigits = clockDigits,
+                        clockAmPm = clockAmPm,
+                        dateText = dateText,
+                    )
+                }
+
                 QuickActionIconRow(
                     activeTab = LauncherTab.HOME,
                     networkStatus = uiState.networkStatus,
@@ -394,59 +604,13 @@ private fun HomeAmbientStage(
                     onOpenSystemSettings = onOpenSystemSettings,
                 )
             }
-
-            if (isCompact) {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    RightClockAndDate(
-                        clockDigits = clockDigits,
-                        clockAmPm = clockAmPm,
-                        dateText = dateText,
-                    )
-                    HomeWeatherWidget(
-                        weatherInfo = uiState.weatherInfo,
-                        useFahrenheit = uiState.preferences.useFahrenheit,
-                        hasLocationPermission = uiState.hasLocationPermission,
-                        manualCity = uiState.preferences.manualWeatherCity,
-                        isLoading = uiState.isLoadingWeather,
-                        error = uiState.weatherError,
-                        onEnableLocation = onRequestLocationPermission,
-                        onRefresh = onRefreshWeather,
-                    )
-                }
-            } else {
-                // Weather widget in front of Clock + Date at the right end of the screen
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    HomeWeatherWidget(
-                        weatherInfo = uiState.weatherInfo,
-                        useFahrenheit = uiState.preferences.useFahrenheit,
-                        hasLocationPermission = uiState.hasLocationPermission,
-                        manualCity = uiState.preferences.manualWeatherCity,
-                        isLoading = uiState.isLoadingWeather,
-                        error = uiState.weatherError,
-                        onEnableLocation = onRequestLocationPermission,
-                        onRefresh = onRefreshWeather,
-                    )
-
-                    RightClockAndDate(
-                        clockDigits = clockDigits,
-                        clockAmPm = clockAmPm,
-                        dateText = dateText,
-                    )
-                }
-            }
         }
 
         // App name label directly above the dock (updates smoothly as dock tiles are focused/hovered)
         Box(
             modifier = Modifier
                 .width(dockOuterWidth)
-                .padding(top = 12.dp, start = 4.dp),
+                .padding(top = 8.dp, start = 4.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             val defaultDockTitle = stringResource(R.string.dock_section_default_label)
@@ -480,7 +644,7 @@ private fun HomeAmbientStage(
 }
 
 @Composable
-private fun RightClockAndDate(
+private fun LeftClockAndDate(
     clockDigits: String,
     clockAmPm: String,
     dateText: String,
@@ -488,7 +652,7 @@ private fun RightClockAndDate(
 ) {
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.End,
+        horizontalAlignment = Alignment.Start,
     ) {
         Row(
             verticalAlignment = Alignment.Bottom,
@@ -766,7 +930,7 @@ private fun AppleTvDock(
                 ),
                 shape = dockShape,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("apple_tv_dock"),
     ) {
         Row(
@@ -795,7 +959,7 @@ private fun AppleTvDock(
                 } else {
                     EmptyDockSlotTile(
                         metrics = metrics,
-                        reserveLabelSpace = true,
+                        reserveLabelSpace = false,
                     )
                 }
             }

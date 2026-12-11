@@ -50,6 +50,7 @@ import kotlin.coroutines.resume
 class TvAndWallpaperRepository(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
+    private val pluginCachePrefs = context.getSharedPreferences("lumina_plugin_cache", Context.MODE_PRIVATE)
     private var activeWifiCallback: ConnectivityManager.NetworkCallback? = null
 
     suspend fun loadTvInputs(): List<TvInputSource> = withContext(Dispatchers.IO) {
@@ -58,6 +59,11 @@ class TvAndWallpaperRepository(private val context: Context) {
         val list = runCatching { manager.tvInputList }.getOrDefault(emptyList())
 
         list.mapNotNull { info: TvInputInfo ->
+            // Exclude Google/streaming/virtual TIF apps; physical ports are passthrough hardware inputs
+            if (!info.isPassthroughInput) return@mapNotNull null
+            val pkg = info.serviceInfo?.packageName.orEmpty().lowercase()
+            if (pkg.startsWith("com.google.")) return@mapNotNull null
+
             val typeLabel = physicalInputTypeLabel(info.type) ?: return@mapNotNull null
             val state = runCatching { manager.getInputState(info.id) }
                 .getOrDefault(TvInputManager.INPUT_STATE_DISCONNECTED)
@@ -148,10 +154,40 @@ class TvAndWallpaperRepository(private val context: Context) {
         val diagnostic: String,
     )
 
+    fun getCachedPluginWallpapers(packageName: String): List<PluginWallpaperItem> {
+        val raw = pluginCachePrefs.getString("items_$packageName", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uri = obj.optString("uri", "").trim()
+                    if (uri.isNotEmpty()) {
+                        add(PluginWallpaperItem(uri = uri, isVideo = obj.optBoolean("isVideo", false)))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCachedPluginWallpapers(packageName: String, items: List<PluginWallpaperItem>) {
+        if (items.isEmpty()) return
+        val arr = JSONArray()
+        items.take(40).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("uri", item.uri)
+                    put("isVideo", item.isVideo)
+                }
+            )
+        }
+        pluginCachePrefs.edit().putString("items_$packageName", arr.toString()).apply()
+    }
+
     suspend fun fetchPluginWallpapers(plugin: WallpaperPluginInfo): Result<List<PluginWallpaperItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val queryResult = withTimeoutOrNull(10_000L) {
+                val queryResult = withTimeoutOrNull(5_000L) {
                     bindAndQueryPlugin(plugin)
                 } ?: throw IllegalStateException("Timed out connecting to ${plugin.displayName}")
 
@@ -160,6 +196,7 @@ class TvAndWallpaperRepository(private val context: Context) {
                         "No wallpapers returned by ${plugin.displayName} (${queryResult.diagnostic}). Open Plugin Settings to configure sources."
                     )
                 }
+                saveCachedPluginWallpapers(plugin.packageName, queryResult.items)
                 queryResult.items
             }
         }
@@ -258,6 +295,24 @@ class TvAndWallpaperRepository(private val context: Context) {
             ?.takeIf { it.isNotBlank() }
             ?: "tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService"
 
+        // Try cached winning protocol first so Aerial Views returns in 1 single IPC transaction
+        val cachedDesc = pluginCachePrefs.getString("proto_desc_$pluginPackage", null)
+        val cachedTx = pluginCachePrefs.getInt("proto_tx_$pluginPackage", -1)
+        val cachedModeId = pluginCachePrefs.getString("proto_mode_$pluginPackage", null)
+        val cachedMode = EventParcelMode.entries.firstOrNull { it.id == cachedModeId }
+        if (cachedDesc != null && cachedTx > 0 && cachedMode != null) {
+            val fastHit = transactGetWallpapers(
+                binder = binder,
+                descriptor = cachedDesc,
+                txCode = cachedTx,
+                mode = cachedMode,
+                pluginPackage = pluginPackage,
+            )
+            if (fastHit.items.isNotEmpty()) {
+                return fastHit
+            }
+        }
+
         val descriptors = listOf(
             descriptor,
             "tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService",
@@ -283,6 +338,11 @@ class TvAndWallpaperRepository(private val context: Context) {
                         pluginPackage = pluginPackage,
                     )
                     if (outcome.items.isNotEmpty()) {
+                        pluginCachePrefs.edit()
+                            .putString("proto_desc_$pluginPackage", desc)
+                            .putInt("proto_tx_$pluginPackage", txCode)
+                            .putString("proto_mode_$pluginPackage", mode.id)
+                            .apply()
                         return outcome
                     }
                     if (diagParts.size < 4) {

@@ -64,6 +64,7 @@ data class LauncherUiState(
     val hasLocationPermission: Boolean = false,
     val isLoadingWeather: Boolean = false,
     val weatherError: String? = null,
+    val isFullScreenAppsMode: Boolean = false,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -102,6 +103,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val hasLocationPermission = MutableStateFlow(weatherRepo.hasLocationPermission())
     private val isLoadingWeather = MutableStateFlow(false)
     private val weatherError = MutableStateFlow<String?>(null)
+    private val isFullScreenAppsMode = MutableStateFlow(false)
     var hasAutoPromptedLocation: Boolean = false
         private set
 
@@ -115,6 +117,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val menuPkg: String?,
         val inputsOpen: Boolean,
         val wifiOpen: Boolean,
+        val fullScreenApps: Boolean,
     )
 
     private data class WifiRuntimeState(
@@ -143,13 +146,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val navFlow = combine(
-        activeTab,
-        searchQuery,
-        actionMenuPackage,
-        showInputsDialog,
-        showWifiDialog,
-    ) { tab, query, menu, inputsOpen, wifiOpen ->
-        NavState(tab, query, menu, inputsOpen, wifiOpen)
+        combine(activeTab, searchQuery, actionMenuPackage) { tab, query, menu ->
+            Triple(tab, query, menu)
+        },
+        combine(showInputsDialog, showWifiDialog, isFullScreenAppsMode) { inputsOpen, wifiOpen, fullScreen ->
+            Triple(inputsOpen, wifiOpen, fullScreen)
+        },
+    ) { first, second ->
+        NavState(
+            tab = first.first,
+            query = first.second,
+            menuPkg = first.third,
+            inputsOpen = second.first,
+            wifiOpen = second.second,
+            fullScreenApps = second.third,
+        )
     }
 
     private val wifiRuntimeFlow = combine(
@@ -275,6 +286,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             hasLocationPermission = wx.hasPermission,
             isLoadingWeather = wx.loading,
             weatherError = wx.error,
+            isFullScreenAppsMode = nav.fullScreenApps,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -413,9 +425,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun selectTab(tab: LauncherTab) {
         activeTab.value = tab
+        if (tab != LauncherTab.HOME) {
+            isFullScreenAppsMode.value = false
+        }
         if (tab == LauncherTab.CUSTOMIZE) {
             refreshWallpaperPlugins()
         }
+    }
+
+    fun toggleFullScreenAppsMode() {
+        isFullScreenAppsMode.value = !isFullScreenAppsMode.value
+    }
+
+    fun exitFullScreenAppsMode() {
+        isFullScreenAppsMode.value = false
     }
 
     fun updateSearchQuery(query: String) {
@@ -589,16 +612,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun loadPluginWallpapers(plugin: WallpaperPluginInfo) {
-        isResolvingWallpaper.value = true
         wallpaperError.value = null
         loadedPluginPackage.value = plugin.packageName
+
+        val cached = tvWallpaperRepo.getCachedPluginWallpapers(plugin.packageName)
+        if (cached.isNotEmpty() && pluginWallpapers.value.isEmpty()) {
+            pluginWallpapers.value = cached
+            pluginWallpaperIndex.value = 0
+        } else {
+            isResolvingWallpaper.value = true
+        }
+
         val result = tvWallpaperRepo.fetchPluginWallpapers(plugin)
         result.onSuccess { items ->
-            pluginWallpapers.value = items
-            pluginWallpaperIndex.value = 0
+            if (items != pluginWallpapers.value) {
+                pluginWallpapers.value = items
+                pluginWallpaperIndex.value = 0
+            }
         }.onFailure { err ->
-            pluginWallpapers.value = emptyList()
-            wallpaperError.value = err.message ?: "Failed to connect to ${plugin.displayName}"
+            if (pluginWallpapers.value.isEmpty()) {
+                wallpaperError.value = err.message ?: "Failed to connect to ${plugin.displayName}"
+            }
         }
         isResolvingWallpaper.value = false
     }
