@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -94,6 +95,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val pluginWallpapers = MutableStateFlow<List<PluginWallpaperItem>>(emptyList())
     private val pluginWallpaperIndex = MutableStateFlow(0)
     private val loadedPluginPackage = MutableStateFlow<String?>(null)
+    private var activePluginLoadPkg: String? = null
     private val resolvedRemoteBackdropUrl = MutableStateFlow<String?>(null)
     private val isResolvingWallpaper = MutableStateFlow(false)
     private val wallpaperError = MutableStateFlow<String?>(null)
@@ -307,6 +309,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        // Immediately prime cached plugin wallpapers before package discovery finishes
+        viewModelScope.launch {
+            prefsRepository.preferencesFlow
+                .map { it.wallpaperSource to it.selectedPluginPackage }
+                .distinctUntilChanged()
+                .collect { (source, pkg) ->
+                    if (source == WallpaperSource.PLUGIN && !pkg.isNullOrBlank()) {
+                        if (loadedPluginPackage.value != pkg || pluginWallpapers.value.isEmpty()) {
+                            val cached = tvWallpaperRepo.getCachedPluginWallpapers(pkg)
+                            if (cached.isNotEmpty()) {
+                                loadedPluginPackage.value = pkg
+                                pluginWallpapers.value = cached
+                                pluginWallpaperIndex.value = 0
+                            }
+                        }
+                    }
+                }
+        }
+
         viewModelScope.launch {
             combine(
                 prefsRepository.preferencesFlow,
@@ -316,7 +337,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }.distinctUntilChanged().collect { (source, pkg, plugins) ->
                 if (source == WallpaperSource.PLUGIN && !pkg.isNullOrBlank()) {
                     val plugin = plugins.firstOrNull { it.packageName == pkg }
-                    if (plugin != null && (loadedPluginPackage.value != pkg || pluginWallpapers.value.isEmpty())) {
+                    if (plugin != null &&
+                        (loadedPluginPackage.value != pkg || pluginWallpapers.value.isEmpty())
+                    ) {
                         loadPluginWallpapers(plugin)
                     }
                 }
@@ -551,8 +574,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val currentPkg = uiState.value.preferences.selectedPluginPackage
                 val target = plugins.firstOrNull { it.packageName == currentPkg } ?: plugins.firstOrNull()
                 if (target != null) {
-                    prefsRepository.setSelectedPlugin(target.packageName)
-                    loadPluginWallpapers(target)
+                    if (target.packageName != currentPkg) {
+                        prefsRepository.setSelectedPlugin(target.packageName)
+                    } else if (pluginWallpapers.value.isEmpty()) {
+                        loadPluginWallpapers(target)
+                    }
                 }
             }
         }
@@ -612,29 +638,55 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun loadPluginWallpapers(plugin: WallpaperPluginInfo) {
+        if (activePluginLoadPkg == plugin.packageName) return
+        activePluginLoadPkg = plugin.packageName
         wallpaperError.value = null
+
+        val switchingPlugin = loadedPluginPackage.value != plugin.packageName
         loadedPluginPackage.value = plugin.packageName
 
         val cached = tvWallpaperRepo.getCachedPluginWallpapers(plugin.packageName)
-        if (cached.isNotEmpty() && pluginWallpapers.value.isEmpty()) {
+        if (cached.isNotEmpty() && (switchingPlugin || pluginWallpapers.value.isEmpty())) {
             pluginWallpapers.value = cached
             pluginWallpaperIndex.value = 0
-        } else {
+        } else if (pluginWallpapers.value.isEmpty() || switchingPlugin) {
             isResolvingWallpaper.value = true
         }
 
-        val result = tvWallpaperRepo.fetchPluginWallpapers(plugin)
-        result.onSuccess { items ->
-            if (items != pluginWallpapers.value) {
-                pluginWallpapers.value = items
-                pluginWallpaperIndex.value = 0
+        try {
+            val result = tvWallpaperRepo.fetchPluginWallpapers(plugin)
+            result.onSuccess { items ->
+                val currentActiveUri = if (!switchingPlugin) {
+                    pluginWallpapers.value.getOrNull(pluginWallpaperIndex.value.coerceAtLeast(0))?.uri
+                } else {
+                    null
+                }
+
+                if (currentActiveUri != null) {
+                    val keptIdx = items.indexOfFirst { it.uri == currentActiveUri }
+                    if (keptIdx != -1) {
+                        // Preserve currently playing/buffering video so ExoPlayer is never interrupted
+                        pluginWallpapers.value = items
+                        pluginWallpaperIndex.value = keptIdx
+                        return@onSuccess
+                    }
+                }
+
+                if (items != pluginWallpapers.value) {
+                    pluginWallpapers.value = items
+                    pluginWallpaperIndex.value = 0
+                }
+            }.onFailure { err ->
+                if (pluginWallpapers.value.isEmpty()) {
+                    wallpaperError.value = err.message ?: "Failed to connect to ${plugin.displayName}"
+                }
             }
-        }.onFailure { err ->
-            if (pluginWallpapers.value.isEmpty()) {
-                wallpaperError.value = err.message ?: "Failed to connect to ${plugin.displayName}"
+        } finally {
+            if (activePluginLoadPkg == plugin.packageName) {
+                activePluginLoadPkg = null
             }
+            isResolvingWallpaper.value = false
         }
-        isResolvingWallpaper.value = false
     }
 
     fun openPluginSettings(plugin: WallpaperPluginInfo) {

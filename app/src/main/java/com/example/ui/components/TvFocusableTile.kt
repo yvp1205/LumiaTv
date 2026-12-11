@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -30,9 +31,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +55,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -133,12 +138,23 @@ fun TvAppTile(
     val currentOnOpenMenu by rememberUpdatedState(onOpenMenu)
     val currentOnLaunch by rememberUpdatedState(onLaunch)
     var longPressJob by remember { mutableStateOf<Job?>(null) }
+    var keyDownActive by remember { mutableStateOf(false) }
+    var keyDownStartUptime by remember { mutableLongStateOf(0L) }
     var keyLongPressFired by remember { mutableStateOf(false) }
+
+    val baseViewConfig = LocalViewConfiguration.current
+    val tileViewConfig = remember(baseViewConfig) {
+        object : ViewConfiguration by baseViewConfig {
+            override val longPressTimeoutMillis: Long get() = 360L
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             longPressJob?.cancel()
             longPressJob = null
+            keyDownActive = false
+            keyLongPressFired = false
         }
     }
 
@@ -147,6 +163,8 @@ fun TvAppTile(
         if (!isHighlighted) {
             longPressJob?.cancel()
             longPressJob = null
+            keyDownActive = false
+            keyLongPressFired = false
         }
     }
 
@@ -178,101 +196,128 @@ fun TvAppTile(
         if (isDockCard) 16.dp else 14.dp
     )
 
-    Column(
-        modifier = modifier
-            .width(metrics.cardWidth)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = metrics.cardWidth, height = metrics.cardHeight)
-                .shadow(
-                    elevation = if (isHighlighted) 24.dp else if (isDockCard) 10.dp else 4.dp,
-                    shape = cardShape,
-                    ambientColor = app.accentColor,
-                    spotColor = if (isHighlighted) Color.White else app.accentColor,
-                )
-                .clip(cardShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(width = borderWidth, color = borderColor, shape = cardShape)
-                .onFocusChanged { state ->
-                    isFocused = state.isFocused || state.hasFocus
-                }
-                .onPreviewKeyEvent { keyEvent ->
-                    val key = keyEvent.key
-                    when {
-                        keyEvent.type == KeyEventType.KeyDown &&
-                            (key == Key.Menu || key == Key.Info || key == Key.ButtonY) -> {
-                            longPressJob?.cancel()
-                            longPressJob = null
-                            keyLongPressFired = false
-                            currentOnOpenMenu()
-                            true
-                        }
-
-                        key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter -> {
-                            if (keyEvent.type == KeyEventType.KeyDown) {
-                                val native = keyEvent.nativeKeyEvent
-                                if (native.repeatCount == 0) {
-                                    longPressJob?.cancel()
-                                    keyLongPressFired = false
-                                    longPressJob = scope.launch {
-                                        delay(450L)
-                                        keyLongPressFired = true
-                                        currentOnOpenMenu()
-                                    }
-                                }
-                                if ((native.isLongPress || native.repeatCount >= 4) && !keyLongPressFired) {
-                                    longPressJob?.cancel()
-                                    longPressJob = null
-                                    keyLongPressFired = true
-                                    currentOnOpenMenu()
-                                }
-                                // Consume repeats once long-press opened or key is held
-                                keyLongPressFired || native.repeatCount > 0
-                            } else if (keyEvent.type == KeyEventType.KeyUp) {
+    CompositionLocalProvider(LocalViewConfiguration provides tileViewConfig) {
+        Column(
+            modifier = modifier
+                .width(metrics.cardWidth)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = metrics.cardWidth, height = metrics.cardHeight)
+                    .shadow(
+                        elevation = if (isHighlighted) 24.dp else if (isDockCard) 10.dp else 4.dp,
+                        shape = cardShape,
+                        ambientColor = app.accentColor,
+                        spotColor = if (isHighlighted) Color.White else app.accentColor,
+                    )
+                    .clip(cardShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(width = borderWidth, color = borderColor, shape = cardShape)
+                    .onFocusChanged { state ->
+                        isFocused = state.isFocused || state.hasFocus
+                    }
+                    .onPreviewKeyEvent { keyEvent ->
+                        val key = keyEvent.key
+                        when {
+                            keyEvent.type == KeyEventType.KeyDown &&
+                                (key == Key.Menu || key == Key.Info || key == Key.ButtonY) -> {
                                 longPressJob?.cancel()
                                 longPressJob = null
-                                if (keyLongPressFired) {
+                                keyDownActive = false
+                                keyLongPressFired = false
+                                currentOnOpenMenu()
+                                true
+                            }
+
+                            key == Key.DirectionCenter ||
+                                key == Key.Enter ||
+                                key == Key.NumPadEnter ||
+                                key == Key.Spacebar ||
+                                key == Key.ButtonA -> {
+                                val native = keyEvent.nativeKeyEvent
+                                if (keyEvent.type == KeyEventType.KeyDown) {
+                                    if (native.repeatCount == 0 && !keyDownActive) {
+                                        keyDownActive = true
+                                        keyLongPressFired = false
+                                        keyDownStartUptime = native.downTime
+                                            .takeIf { it > 0L }
+                                            ?: SystemClock.uptimeMillis()
+                                        longPressJob?.cancel()
+                                        longPressJob = scope.launch {
+                                            delay(360L)
+                                            if (keyDownActive && !keyLongPressFired) {
+                                                keyLongPressFired = true
+                                                currentOnOpenMenu()
+                                            }
+                                        }
+                                    } else if (keyDownActive && !keyLongPressFired) {
+                                        val now = native.eventTime
+                                            .takeIf { it > 0L }
+                                            ?: SystemClock.uptimeMillis()
+                                        val heldMs = (now - keyDownStartUptime).coerceAtLeast(0L)
+                                        if (native.isLongPress || native.repeatCount >= 2 || heldMs >= 360L) {
+                                            longPressJob?.cancel()
+                                            longPressJob = null
+                                            keyLongPressFired = true
+                                            currentOnOpenMenu()
+                                        }
+                                    }
+                                    // Consume every D-pad click keyDown so combinedClickable never launches on release
+                                    true
+                                } else if (keyEvent.type == KeyEventType.KeyUp) {
+                                    longPressJob?.cancel()
+                                    longPressJob = null
+                                    val now = native.eventTime
+                                        .takeIf { it > 0L }
+                                        ?: SystemClock.uptimeMillis()
+                                    val heldMs = (now - keyDownStartUptime).coerceAtLeast(0L)
+                                    val wasDown = keyDownActive
+                                    val opened = keyLongPressFired
+                                    keyDownActive = false
                                     keyLongPressFired = false
+                                    if (wasDown && !opened) {
+                                        if (native.isLongPress || heldMs >= 360L) {
+                                            currentOnOpenMenu()
+                                        } else {
+                                            currentOnLaunch()
+                                        }
+                                    }
                                     true
                                 } else {
                                     false
                                 }
-                            } else {
-                                false
                             }
-                        }
 
-                        else -> false
+                            else -> false
+                        }
                     }
-                }
-                .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    onClick = {
-                        if (!keyLongPressFired) {
-                            currentOnLaunch()
-                        } else {
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = {
+                            if (!keyLongPressFired && !keyDownActive) {
+                                currentOnLaunch()
+                            }
+                        },
+                        onLongClick = {
+                            longPressJob?.cancel()
+                            longPressJob = null
+                            keyDownActive = false
+                            if (!keyLongPressFired) {
+                                currentOnOpenMenu()
+                            }
                             keyLongPressFired = false
-                        }
-                    },
-                    onLongClick = {
-                        longPressJob?.cancel()
-                        longPressJob = null
-                        if (!keyLongPressFired) {
-                            currentOnOpenMenu()
-                        }
-                    },
-                    onClickLabel = "Launch ${app.label}",
-                    onLongClickLabel = "Options for ${app.label}",
-                )
-                .testTag("app_tile_${app.packageName}"),
-        ) {
+                        },
+                        onClickLabel = "Launch ${app.label}",
+                        onLongClickLabel = "Options for ${app.label}",
+                    )
+                    .testTag("app_tile_${app.packageName}"),
+            ) {
             if (app.bannerBitmap != null) {
                 Image(
                     bitmap = app.bannerBitmap,
@@ -373,6 +418,7 @@ fun TvAppTile(
                 )
             }
         }
+    }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +48,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -71,6 +77,9 @@ fun AppActionDialog(
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit,
 ) {
+    val dialogOpenedAt = remember(app.packageName) { SystemClock.uptimeMillis() }
+    var sawFreshKeyDown by remember(app.packageName) { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -83,7 +92,37 @@ fun AppActionDialog(
                     1.dp,
                     MaterialTheme.colorScheme.outlineVariant,
                     MaterialTheme.shapes.large,
-                ),
+                )
+                .onPreviewKeyEvent { keyEvent ->
+                    val key = keyEvent.key
+                    val isClickKey = key == Key.DirectionCenter ||
+                        key == Key.Enter ||
+                        key == Key.NumPadEnter ||
+                        key == Key.Spacebar ||
+                        key == Key.ButtonA
+                    if (!isClickKey) return@onPreviewKeyEvent false
+
+                    when (keyEvent.type) {
+                        KeyEventType.KeyDown -> {
+                            val elapsed = SystemClock.uptimeMillis() - dialogOpenedAt
+                            if (keyEvent.nativeKeyEvent.repeatCount > 0 || elapsed < 220L) {
+                                true
+                            } else {
+                                sawFreshKeyDown = true
+                                false
+                            }
+                        }
+                        KeyEventType.KeyUp -> {
+                            if (!sawFreshKeyDown) {
+                                true
+                            } else {
+                                sawFreshKeyDown = false
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                },
         ) {
             Column(
                 modifier = Modifier

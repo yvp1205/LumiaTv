@@ -34,12 +34,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.Lifecycle
@@ -279,6 +289,33 @@ private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
     }
 }
 
+@UnstableApi
+private object AerialMediaCache {
+    @Volatile
+    private var cache: SimpleCache? = null
+
+    fun dataSourceFactory(context: Context): CacheDataSource.Factory {
+        val appContext = context.applicationContext
+        val instance = cache ?: synchronized(this) {
+            cache ?: SimpleCache(
+                File(appContext.cacheDir, "aerial_media_cache"),
+                LeastRecentlyUsedCacheEvictor(150L * 1024L * 1024L),
+                StandaloneDatabaseProvider(appContext),
+            ).also { cache = it }
+        }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(8_000)
+            .setUserAgent("LuminaTV/1.0")
+        val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
+        return CacheDataSource.Factory()
+            .setCache(instance)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun PluginVideoBackdrop(
@@ -291,15 +328,28 @@ private fun PluginVideoBackdrop(
     val exoPlayer = remember(uriString) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                2_500, // minBufferMs
-                12_000, // maxBufferMs
-                400, // bufferForPlaybackMs - fast startup for Aerial video streams
-                1_000, // bufferForPlaybackAfterRebufferMs
+                1_500, // minBufferMs
+                10_000, // maxBufferMs
+                250, // bufferForPlaybackMs - instant first-frame startup
+                500, // bufferForPlaybackAfterRebufferMs
             )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setViewportSizeToPhysicalDisplaySize(context, true)
+                .build()
+        }
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(AerialMediaCache.dataSourceFactory(context))
 
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
