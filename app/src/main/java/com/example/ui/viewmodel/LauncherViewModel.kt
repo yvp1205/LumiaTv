@@ -230,9 +230,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val byPackage = allApps.associateBy { it.packageName }
 
-        val visibleAppsAZ = allApps
-            .filter { it.packageName !in prefs.hiddenPackages }
-            .sortedBy { it.label.lowercase() }
+        val unhiddenApps = allApps.filter { it.packageName !in prefs.hiddenPackages }
+        val alphaSorted = unhiddenApps.sortedBy { it.label.lowercase() }
+        val orderMap = prefs.gridAppOrder.withIndex().associate { it.value to it.index }
+        val visibleAppsAZ = unhiddenApps.sortedWith(
+            compareBy<InstalledApp> { orderMap[it.packageName] ?: Int.MAX_VALUE }
+                .thenBy { it.label.lowercase() }
+        )
 
         val hiddenApps = allApps
             .filter { it.packageName in prefs.hiddenPackages }
@@ -549,6 +553,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun moveDockApp(packageName: String, delta: Int) {
         viewModelScope.launch { prefsRepository.moveDockApp(packageName, delta) }
+    }
+
+    fun moveGridApp(packageName: String, delta: Int) {
+        viewModelScope.launch {
+            val allVisible = uiState.value.allVisibleAppsAZ.map { it.packageName }
+            prefsRepository.moveGridApp(packageName, delta, allVisible)
+        }
     }
 
     fun setHidden(packageName: String, hidden: Boolean) {

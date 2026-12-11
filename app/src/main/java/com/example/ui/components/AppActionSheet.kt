@@ -72,10 +72,12 @@ fun AppActionDialog(
     isInDock: Boolean,
     dockIndex: Int,
     dockCount: Int,
+    gridColumns: Int = 6,
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
     onToggleDockPin: () -> Unit,
     onMoveInDock: (Int) -> Unit,
+    onMoveInGrid: (Int) -> Unit = {},
     onHide: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit,
@@ -103,6 +105,42 @@ fun AppActionDialog(
                 )
                 .onPreviewKeyEvent { keyEvent ->
                     val key = keyEvent.key
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        val elapsed = SystemClock.uptimeMillis() - dialogOpenedAt
+                        if (elapsed < 220L) {
+                            return@onPreviewKeyEvent true
+                        }
+                        if (isInDock) {
+                            if (key == Key.DirectionLeft) {
+                                onMoveInDock(-1)
+                                return@onPreviewKeyEvent true
+                            } else if (key == Key.DirectionRight) {
+                                onMoveInDock(1)
+                                return@onPreviewKeyEvent true
+                            }
+                        } else {
+                            when (key) {
+                                Key.DirectionLeft -> {
+                                    onMoveInGrid(-1)
+                                    return@onPreviewKeyEvent true
+                                }
+                                Key.DirectionRight -> {
+                                    onMoveInGrid(1)
+                                    return@onPreviewKeyEvent true
+                                }
+                                Key.DirectionUp -> {
+                                    onMoveInGrid(-gridColumns)
+                                    return@onPreviewKeyEvent true
+                                }
+                                Key.DirectionDown -> {
+                                    onMoveInGrid(gridColumns)
+                                    return@onPreviewKeyEvent true
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+
                     val isClickKey = key == Key.DirectionCenter ||
                         key == Key.Enter ||
                         key == Key.NumPadEnter ||
@@ -292,6 +330,58 @@ fun AppActionDialog(
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
+                        }
+                    }
+                } else if (!isInDock) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onMoveInGrid(-1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("action_grid_move_left"),
+                            ) {
+                                Text("Move Left")
+                            }
+                            OutlinedButton(
+                                onClick = { onMoveInGrid(1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("action_grid_move_right"),
+                            ) {
+                                Text("Move Right")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onMoveInGrid(-gridColumns) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("action_grid_move_up"),
+                            ) {
+                                Text("Move Up")
+                            }
+                            OutlinedButton(
+                                onClick = { onMoveInGrid(gridColumns) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("action_grid_move_down"),
+                            ) {
+                                Text("Move Down")
+                            }
                         }
                     }
                 }
