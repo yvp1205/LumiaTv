@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -79,6 +82,11 @@ fun AppActionDialog(
 ) {
     val dialogOpenedAt = remember(app.packageName) { SystemClock.uptimeMillis() }
     var sawFreshKeyDown by remember(app.packageName) { mutableStateOf(false) }
+
+    val launchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { launchFocusRequester.requestFocus() }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -202,6 +210,7 @@ fun AppActionDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .focusRequester(launchFocusRequester)
                             .testTag("action_launch"),
                     ) {
                         Icon(
