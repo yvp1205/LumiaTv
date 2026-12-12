@@ -22,12 +22,17 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -40,11 +45,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -54,6 +59,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -68,12 +74,19 @@ import com.example.ui.screens.HomeLauncherScreen
 import com.example.ui.theme.LuminaTvTheme
 import com.example.ui.viewmodel.LauncherUiState
 import com.example.ui.viewmodel.LauncherViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch(Dispatchers.IO) {
+            AerialMediaCache.prewarm(applicationContext)
+        }
         setContent {
             val viewModel: LauncherViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -112,16 +125,37 @@ private fun LuminaLauncherRoot(
         viewModel.selectTab(LauncherTab.HOME)
     }
 
+    var movingPackage by remember { mutableStateOf<String?>(null) }
+    var videoPaused by remember { mutableStateOf(false) }
+    var resumeVideoJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .onPreviewKeyEvent { event ->
+                // Video decode competes with the cards on this TV; pause while navigating.
+                if (event.type == KeyEventType.KeyDown) {
+                    resumeVideoJob?.cancel()
+                    videoPaused = true
+                    resumeVideoJob = scope.launch {
+                        delay(1_200L)
+                        videoPaused = false
+                    }
+                }
+                false
+            },
     ) {
         val isCompactWidth = maxWidth < 680.dp
         val prefs = uiState.preferences
 
         // Wallpaper layer: Built-in theme, device image, remote URL, or 3rd-party plugin (image/video)
-        WallpaperBackdropLayer(uiState = uiState)
+        WallpaperBackdropLayer(
+            uiState = uiState,
+            videoPaused = videoPaused,
+            onVideoError = viewModel::onWallpaperVideoError,
+        )
 
         // Uniform live dimming overlay controlled directly by Backdrop Dimming slider (0%..92%)
         Box(
@@ -164,16 +198,16 @@ private fun LuminaLauncherRoot(
                         isCompactWidth = isCompactWidth,
                         onLaunchApp = viewModel::launchApp,
                         onOpenMenu = viewModel::openActionMenu,
+                        onMoveApp = viewModel::moveAppAcrossLayout,
+                        movingPackage = movingPackage,
+                        onMovingPackageChange = { movingPackage = it },
                         onToggleFullScreenApps = viewModel::toggleFullScreenAppsMode,
                         onExitFullScreenApps = viewModel::exitFullScreenAppsMode,
                         onOpenInputs = viewModel::openInputsDialog,
                         onOpenWifi = viewModel::openSystemWifiPanel,
                         onOpenCustomize = { viewModel.selectTab(LauncherTab.CUSTOMIZE) },
                         onOpenSystemSettings = { viewModel.openSystemSettings(Settings.ACTION_SETTINGS) },
-                        onLocationPermissionUpdated = viewModel::onLocationPermissionUpdated,
                         onRefreshWeather = viewModel::refreshWeather,
-                        hasAutoPromptedLocation = viewModel.hasAutoPromptedLocation,
-                        onMarkLocationAutoPrompted = viewModel::markLocationAutoPrompted,
                     )
 
                     LauncherTab.CUSTOMIZE -> CustomizeScreen(
@@ -185,6 +219,7 @@ private fun LuminaLauncherRoot(
                         onApplyRemoteUrl = viewModel::applyRemoteWallpaperUrl,
                         onSelectPlugin = viewModel::selectWallpaperPlugin,
                         onNextPluginWallpaper = viewModel::nextPluginWallpaper,
+                        onNextUnsplashWallpaper = viewModel::refreshUnsplashWallpaper,
                         onOpenPluginSettings = viewModel::openPluginSettings,
                         onRefreshPlugins = viewModel::refreshWallpaperPlugins,
                         onBackdropDimmingPreview = viewModel::setLiveBackdropDimming,
@@ -206,18 +241,17 @@ private fun LuminaLauncherRoot(
         val menuApp = uiState.actionMenuApp
         if (menuApp != null) {
             val activeDockList = uiState.dockApps
-            val dockIndex = activeDockList.indexOfFirst { it.packageName == menuApp.packageName }
             AppActionDialog(
                 app = menuApp,
-                isInDock = dockIndex != -1,
-                dockIndex = dockIndex,
+                isInDock = activeDockList.any { it.packageName == menuApp.packageName },
                 dockCount = activeDockList.size,
-                gridColumns = uiState.preferences.gridColumns,
                 onDismiss = viewModel::dismissActionMenu,
                 onLaunch = { viewModel.launchApp(menuApp.packageName) },
+                onMove = {
+                    movingPackage = menuApp.packageName
+                    viewModel.dismissActionMenu()
+                },
                 onToggleDockPin = { viewModel.toggleDockPin(menuApp.packageName) },
-                onMoveInDock = { delta -> viewModel.moveDockApp(menuApp.packageName, delta) },
-                onMoveInGrid = { delta -> viewModel.moveGridApp(menuApp.packageName, delta) },
                 onHide = { viewModel.setHidden(menuApp.packageName, hidden = true) },
                 onAppInfo = { viewModel.openAppInfo(menuApp.packageName) },
                 onUninstall = { viewModel.requestUninstall(menuApp.packageName) },
@@ -236,8 +270,20 @@ private fun LuminaLauncherRoot(
 }
 
 @Composable
-private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
+private fun WallpaperBackdropLayer(
+    uiState: LauncherUiState,
+    videoPaused: Boolean,
+    onVideoError: (String) -> Unit,
+) {
     val prefs = uiState.preferences
+
+    // ExoPlayer + cache setup is heavy; do it after the cards have drawn so the launcher
+    // is responsive immediately and the built-in image covers the wait.
+    var videoReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(5_000L)
+        videoReady = true
+    }
 
     // Built-in backdrop underneath so transitions/fallbacks never flash solid black
     Image(
@@ -259,7 +305,7 @@ private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
                 )
             }
         }
-        WallpaperSource.REMOTE_URL -> {
+        WallpaperSource.REMOTE_URL, WallpaperSource.UNSPLASH -> {
             if (!uiState.resolvedRemoteBackdropUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = uiState.resolvedRemoteBackdropUrl,
@@ -272,11 +318,11 @@ private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
         WallpaperSource.PLUGIN -> {
             val pluginItem = uiState.activePluginWallpaper
             if (pluginItem != null) {
-                var videoFailed by remember(pluginItem.uri) { mutableStateOf(false) }
-                if (pluginItem.isVideo && !videoFailed) {
+                if (pluginItem.isVideo && videoReady) {
                     PluginVideoBackdrop(
                         uriString = pluginItem.uri,
-                        onVideoError = { videoFailed = true },
+                        paused = videoPaused,
+                        onVideoError = { onVideoError(pluginItem.uri) },
                     )
                 } else {
                     AsyncImage(
@@ -292,9 +338,14 @@ private fun WallpaperBackdropLayer(uiState: LauncherUiState) {
 }
 
 @UnstableApi
-private object AerialMediaCache {
+internal object AerialMediaCache {
     @Volatile
     private var cache: SimpleCache? = null
+
+    /** Open the cache database off the main thread before the first frame needs it. */
+    fun prewarm(context: Context) {
+        dataSourceFactory(context)
+    }
 
     fun dataSourceFactory(context: Context): CacheDataSource.Factory {
         val appContext = context.applicationContext
@@ -322,6 +373,7 @@ private object AerialMediaCache {
 @Composable
 private fun PluginVideoBackdrop(
     uriString: String,
+    paused: Boolean,
     onVideoError: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -341,7 +393,8 @@ private fun PluginVideoBackdrop(
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                .setViewportSizeToPhysicalDisplaySize(context, true)
+                // Cap at 1080p: smaller track starts faster and decodes lighter on TV hardware.
+                .setMaxVideoSize(1920, 1080)
                 .build()
         }
 
@@ -365,6 +418,10 @@ private fun PluginVideoBackdrop(
                 setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
                 prepare()
             }
+    }
+
+    LaunchedEffect(paused, exoPlayer) {
+        if (paused) exoPlayer.pause() else exoPlayer.play()
     }
 
     DisposableEffect(lifecycleOwner, exoPlayer) {

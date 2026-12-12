@@ -106,6 +106,7 @@ fun CustomizeScreen(
     onApplyRemoteUrl: (String) -> Unit,
     onSelectPlugin: (WallpaperPluginInfo) -> Unit,
     onNextPluginWallpaper: () -> Unit,
+    onNextUnsplashWallpaper: () -> Unit,
     onOpenPluginSettings: (WallpaperPluginInfo) -> Unit,
     onRefreshPlugins: () -> Unit,
     onBackdropDimmingPreview: (Float) -> Unit,
@@ -201,6 +202,13 @@ fun CustomizeScreen(
                             onSelectWallpaperSource(WallpaperSource.PLUGIN)
                         },
                         modifier = Modifier.testTag("wp_source_plugin"),
+                    )
+                    WallpaperSourceChip(
+                        label = stringResource(R.string.wallpaper_source_unsplash),
+                        icon = Icons.Rounded.Image,
+                        selected = prefs.wallpaperSource == WallpaperSource.UNSPLASH,
+                        onClick = { onSelectWallpaperSource(WallpaperSource.UNSPLASH) },
+                        modifier = Modifier.testTag("wp_source_unsplash"),
                     )
                 }
 
@@ -330,6 +338,53 @@ fun CustomizeScreen(
                             if (!uiState.wallpaperError.isNullOrBlank()) {
                                 Text(
                                     text = uiState.wallpaperError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+
+                    WallpaperSource.UNSPLASH -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = stringResource(R.string.wallpaper_unsplash_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = onNextUnsplashWallpaper,
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("unsplash_next_wallpaper_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.wallpaper_unsplash_next))
+                            }
+                            if (uiState.isResolvingWallpaper) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = "Loading Unsplash photo…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            uiState.wallpaperError?.let { error ->
+                                Text(
+                                    text = error,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error,
                                 )

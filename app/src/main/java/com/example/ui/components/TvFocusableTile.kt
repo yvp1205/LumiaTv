@@ -124,6 +124,7 @@ fun TvAppTile(
     metrics: TvCardMetrics,
     showLabel: Boolean,
     isDockCard: Boolean = false,
+    isMoveMode: Boolean = false,
     onLaunch: () -> Unit,
     onOpenMenu: () -> Unit,
     onFocusOrHoverChange: (Boolean) -> Unit = {},
@@ -169,7 +170,11 @@ fun TvAppTile(
     }
 
     val scale by animateFloatAsState(
-        targetValue = if (isHighlighted) (if (isDockCard) 1.08f else 1.06f) else 1f,
+        targetValue = when {
+            isMoveMode -> 1.12f
+            isHighlighted -> if (isDockCard) 1.08f else 1.06f
+            else -> 1f
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -178,15 +183,19 @@ fun TvAppTile(
     )
 
     val borderWidth by animateDpAsState(
-        targetValue = if (isHighlighted) 2.5.dp else 1.dp,
+        targetValue = when {
+            isMoveMode -> 3.dp
+            isHighlighted -> 2.5.dp
+            else -> 1.dp
+        },
         label = "tvTileBorderWidth",
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (isHighlighted) {
-            Color.White.copy(alpha = 0.96f)
-        } else {
-            Color.White.copy(alpha = if (isDockCard) 0.24f else 0.12f)
+        targetValue = when {
+            isMoveMode -> MaterialTheme.colorScheme.primary
+            isHighlighted -> Color.White.copy(alpha = 0.96f)
+            else -> Color.White.copy(alpha = if (isDockCard) 0.24f else 0.12f)
         },
         label = "tvTileBorderColor",
     )
@@ -200,17 +209,24 @@ fun TvAppTile(
         Column(
             modifier = modifier
                 .width(metrics.cardWidth)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                },
+                // Only focused/moving tiles need their own render layer; idle tiles stay cheap.
+                .then(
+                    if (isHighlighted || isMoveMode) {
+                        Modifier.graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
                 modifier = Modifier
                     .size(width = metrics.cardWidth, height = metrics.cardHeight)
                     .shadow(
-                        elevation = if (isHighlighted) 24.dp else if (isDockCard) 10.dp else 4.dp,
+                        elevation = if (isHighlighted || isMoveMode) 16.dp else 0.dp,
                         shape = cardShape,
                         ambientColor = app.accentColor,
                         spotColor = if (isHighlighted) Color.White else app.accentColor,

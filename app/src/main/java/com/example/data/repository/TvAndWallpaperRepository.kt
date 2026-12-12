@@ -31,6 +31,7 @@ import android.os.Parcel
 import android.provider.Settings
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.data.model.PluginWallpaperItem
 import com.example.data.model.TvInputSource
 import com.example.data.model.WallpaperPluginInfo
@@ -46,6 +47,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.resume
+
+// Injected from .env (local) or GitHub Actions secret; never committed.
+private val UNSPLASH_ACCESS_KEY: String = BuildConfig.UNSPLASH_ACCESS_KEY
 
 class TvAndWallpaperRepository(private val context: Context) {
 
@@ -846,6 +850,28 @@ class TvAndWallpaperRepository(private val context: Context) {
             } finally {
                 connection.disconnect()
             }
+        }
+    }
+
+    suspend fun fetchUnsplashWallpaperUrl(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val terms = listOf("landscape", "mountain", "sea", "sunset", "beach", "aerial")
+            val api = "https://api.unsplash.com/photos/random?query=${terms.random()}" +
+                "&orientation=landscape&client_id=$UNSPLASH_ACCESS_KEY"
+            val conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("Accept", "application/json")
+            }
+            val json = try {
+                val code = conn.responseCode
+                require(code in 200..299) { "Unsplash HTTP $code" }
+                JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            } finally {
+                conn.disconnect()
+            }
+            val raw = json.getJSONObject("urls").getString("raw")
+            "$raw&w=1920&h=1080&fit=crop&fm=jpg&q=80"
         }
     }
 

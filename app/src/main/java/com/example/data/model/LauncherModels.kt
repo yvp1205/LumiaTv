@@ -31,7 +31,8 @@ enum class WallpaperSource(val id: String) {
     BUILTIN("builtin"),
     CUSTOM_IMAGE("custom_image"),
     REMOTE_URL("remote_url"),
-    PLUGIN("plugin");
+    PLUGIN("plugin"),
+    UNSPLASH("unsplash");
 
     companion object {
         fun fromId(id: String?): WallpaperSource = entries.firstOrNull { it.id == id } ?: BUILTIN
@@ -101,7 +102,6 @@ data class WeatherInfo(
 
 data class LauncherPreferences(
     val dockPackages: List<String> = emptyList(),
-    val gridAppOrder: List<String> = emptyList(),
     val hiddenPackages: Set<String> = emptySet(),
     val gridColumns: Int = DEFAULT_GRID_COLUMNS,
     val wallpaperSource: WallpaperSource = WallpaperSource.BUILTIN,

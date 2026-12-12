@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
-import android.Manifest
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Grain
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WbCloudy
@@ -64,6 +61,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -99,16 +101,16 @@ fun HomeLauncherScreen(
     isCompactWidth: Boolean,
     onLaunchApp: (String) -> Unit,
     onOpenMenu: (String) -> Unit,
+    onMoveApp: (String, Int) -> Unit,
+    movingPackage: String?,
+    onMovingPackageChange: (String?) -> Unit,
     onToggleFullScreenApps: () -> Unit,
     onExitFullScreenApps: () -> Unit,
     onOpenInputs: () -> Unit,
     onOpenWifi: () -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenSystemSettings: () -> Unit,
-    onLocationPermissionUpdated: () -> Unit,
     onRefreshWeather: () -> Unit,
-    hasAutoPromptedLocation: Boolean = true,
-    onMarkLocationAutoPrompted: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val gridColumns = uiState.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
@@ -121,34 +123,25 @@ fun HomeLauncherScreen(
     val firstDockFocusRequester = remember { FocusRequester() }
     var requestedInitialFocus by remember { mutableStateOf(false) }
     var focusedDockPackage by remember { mutableStateOf<String?>(null) }
+    var moveModeStartedAt by remember { mutableLongStateOf(0L) }
+
+    BackHandler(enabled = movingPackage != null) {
+        onMovingPackageChange(null)
+    }
+
+    LaunchedEffect(movingPackage) {
+        if (movingPackage != null) {
+            moveModeStartedAt = SystemClock.uptimeMillis()
+            val gridIndex = uiState.remainingAppsAZ.indexOfFirst { it.packageName == movingPackage }
+            // Dock is item 1; A-Z rows start at item 3. Keep the moving card on screen.
+            if (gridIndex >= 0) {
+                listState.scrollToItem(3 + gridIndex / gridColumns)
+            }
+        }
+    }
 
     val focusedDockApp = remember(focusedDockPackage, uiState.dockApps) {
         uiState.dockApps.firstOrNull { it.packageName == focusedDockPackage }
-    }
-
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
-        onLocationPermissionUpdated()
-    }
-
-    LaunchedEffect(
-        uiState.hasLocationPermission,
-        uiState.preferences.manualWeatherCity,
-        hasAutoPromptedLocation,
-    ) {
-        if (!hasAutoPromptedLocation &&
-            !uiState.hasLocationPermission &&
-            uiState.preferences.manualWeatherCity.isBlank()
-        ) {
-            onMarkLocationAutoPrompted()
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                )
-            )
-        }
     }
 
     LaunchedEffect(uiState.dockApps.size, uiState.remainingAppsAZ.size, uiState.isFullScreenAppsMode) {
@@ -171,7 +164,47 @@ fun HomeLauncherScreen(
         return
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                // Move keys are handled at the screen level so the card moves even when
+                // focus is on another tile (the dialog dismissal often steals tile focus).
+                val pkg = movingPackage ?: return@onPreviewKeyEvent false
+                val key = keyEvent.key
+                val isDown = keyEvent.type == KeyEventType.KeyDown
+                when (key) {
+                    Key.DirectionLeft -> {
+                        if (isDown) onMoveApp(pkg, -1)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        if (isDown) onMoveApp(pkg, 1)
+                        true
+                    }
+                    // Only forward/backward reorders dock cards; up/down would jump rows.
+                    Key.DirectionUp, Key.DirectionDown -> true
+                    Key.DirectionCenter,
+                    Key.Enter,
+                    Key.NumPadEnter,
+                    Key.Spacebar,
+                    Key.ButtonA -> {
+                        // Ignore the OK press that selected Move from the menu.
+                        if (isDown && keyEvent.nativeKeyEvent.repeatCount == 0 &&
+                            SystemClock.uptimeMillis() - moveModeStartedAt >= 250L
+                        ) {
+                            onMovingPackageChange(null)
+                        }
+                        true
+                    }
+                    Key.Back, Key.Escape -> {
+                        if (isDown) onMovingPackageChange(null)
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
         val horizontalPadding = if (isCompactWidth) 16.dp else 32.dp
         val dockInnerHorizontalPadding = 16.dp
         val availableRowWidth = (maxWidth - horizontalPadding * 2 - dockInnerHorizontalPadding * 2)
@@ -252,14 +285,6 @@ fun HomeLauncherScreen(
                         onOpenWifi = onOpenWifi,
                         onOpenCustomize = onOpenCustomize,
                         onOpenSystemSettings = onOpenSystemSettings,
-                        onRequestLocationPermission = {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                )
-                            )
-                        },
                         onRefreshWeather = onRefreshWeather,
                     )
                 }
@@ -271,6 +296,7 @@ fun HomeLauncherScreen(
                         slotCount = gridColumns,
                         metrics = cardMetrics,
                         firstItemFocusRequester = firstDockFocusRequester,
+                        movingPackage = movingPackage,
                         onLaunchApp = onLaunchApp,
                         onOpenMenu = onOpenMenu,
                         onDockFocusOrHover = { pkg, highlighted ->
@@ -334,11 +360,13 @@ fun HomeLauncherScreen(
                             verticalAlignment = Alignment.Top,
                         ) {
                             rowApps.forEach { app ->
+                                val isMoving = movingPackage == app.packageName
                                 TvAppTile(
                                     app = app,
                                     metrics = cardMetrics,
                                     showLabel = uiState.preferences.showAppLabels,
                                     isDockCard = false,
+                                    isMoveMode = isMoving,
                                     onLaunch = { onLaunchApp(app.packageName) },
                                     onOpenMenu = { onOpenMenu(app.packageName) },
                                 )
@@ -346,6 +374,23 @@ fun HomeLauncherScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (movingPackage != null) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Text(
+                    text = "Move: ◀ ▶ to reorder • OK drop • Back cancel • A–Z stays sorted",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.7f))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
     }
@@ -490,7 +535,6 @@ private fun HomeAmbientStage(
     onOpenWifi: () -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenSystemSettings: () -> Unit,
-    onRequestLocationPermission: () -> Unit,
     onRefreshWeather: () -> Unit,
 ) {
     var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -556,11 +600,8 @@ private fun HomeAmbientStage(
                     HomeWeatherWidget(
                         weatherInfo = uiState.weatherInfo,
                         useFahrenheit = uiState.preferences.useFahrenheit,
-                        hasLocationPermission = uiState.hasLocationPermission,
-                        manualCity = uiState.preferences.manualWeatherCity,
                         isLoading = uiState.isLoadingWeather,
                         error = uiState.weatherError,
-                        onEnableLocation = onRequestLocationPermission,
                         onRefresh = onRefreshWeather,
                     )
                 }
@@ -585,11 +626,8 @@ private fun HomeAmbientStage(
                     HomeWeatherWidget(
                         weatherInfo = uiState.weatherInfo,
                         useFahrenheit = uiState.preferences.useFahrenheit,
-                        hasLocationPermission = uiState.hasLocationPermission,
-                        manualCity = uiState.preferences.manualWeatherCity,
                         isLoading = uiState.isLoadingWeather,
                         error = uiState.weatherError,
-                        onEnableLocation = onRequestLocationPermission,
                         onRefresh = onRefreshWeather,
                     )
                 }
@@ -713,19 +751,14 @@ private fun LeftClockAndDate(
 private fun HomeWeatherWidget(
     weatherInfo: WeatherInfo?,
     useFahrenheit: Boolean,
-    hasLocationPermission: Boolean,
-    manualCity: String,
     isLoading: Boolean,
     error: String?,
-    onEnableLocation: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isHighlighted = isFocused || isHovered
-
-    val needsLocationAccess = weatherInfo == null && !hasLocationPermission && manualCity.isBlank() && !isLoading
 
     val highlightColor by animateColorAsState(
         targetValue = if (isHighlighted) {
@@ -766,13 +799,7 @@ private fun HomeWeatherWidget(
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-            .clickable {
-                if (needsLocationAccess) {
-                    onEnableLocation()
-                } else {
-                    onRefresh()
-                }
-            }
+            .clickable { onRefresh() }
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("home_weather_widget"),
         verticalAlignment = Alignment.CenterVertically,
@@ -822,19 +849,6 @@ private fun HomeWeatherWidget(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-
-            needsLocationAccess -> {
-                ShadowedWeatherIcon(
-                    icon = Icons.Rounded.MyLocation,
-                    tint = MaterialTheme.colorScheme.primary,
-                    contentDescription = null,
-                )
-                Text(
-                    text = stringResource(R.string.weather_enable_location),
-                    style = dateLikeTextStyle,
-                    color = Color.White.copy(alpha = 0.92f),
-                )
             }
 
             else -> {
@@ -903,6 +917,7 @@ private fun AppleTvDock(
     slotCount: Int,
     metrics: TvCardMetrics,
     firstItemFocusRequester: FocusRequester,
+    movingPackage: String?,
     onLaunchApp: (String) -> Unit,
     onOpenMenu: (String) -> Unit,
     onDockFocusOrHover: (String, Boolean) -> Unit,
@@ -940,11 +955,13 @@ private fun AppleTvDock(
             for (slotIndex in 0 until slotCount) {
                 val app = dockApps.getOrNull(slotIndex)
                 if (app != null) {
+                    val isMoving = movingPackage == app.packageName
                     TvAppTile(
                         app = app,
                         metrics = metrics,
                         showLabel = false,
                         isDockCard = true,
+                        isMoveMode = isMoving,
                         onLaunch = { onLaunchApp(app.packageName) },
                         onOpenMenu = { onOpenMenu(app.packageName) },
                         onFocusOrHoverChange = { highlighted ->

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -94,6 +95,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val wallpaperPlugins = MutableStateFlow<List<WallpaperPluginInfo>>(emptyList())
     private val pluginWallpapers = MutableStateFlow<List<PluginWallpaperItem>>(emptyList())
     private val pluginWallpaperIndex = MutableStateFlow(0)
+    private val failedWallpaperUris = mutableSetOf<String>()
     private val loadedPluginPackage = MutableStateFlow<String?>(null)
     private var activePluginLoadPkg: String? = null
     private val resolvedRemoteBackdropUrl = MutableStateFlow<String?>(null)
@@ -106,12 +108,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val isLoadingWeather = MutableStateFlow(false)
     private val weatherError = MutableStateFlow<String?>(null)
     private val isFullScreenAppsMode = MutableStateFlow(false)
-    var hasAutoPromptedLocation: Boolean = false
-        private set
-
-    fun markLocationAutoPrompted() {
-        hasAutoPromptedLocation = true
-    }
 
     private data class NavState(
         val tab: LauncherTab,
@@ -207,7 +203,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         rawInstalledApps,
         isLoading,
         prefsRepository.preferencesFlow,
-        appsRepository.networkStatusFlow(),
+        appsRepository.networkStatusFlow().distinctUntilChanged(),
         navFlow,
         isDefaultHome,
         tvInputs,
@@ -231,12 +227,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val byPackage = allApps.associateBy { it.packageName }
 
         val unhiddenApps = allApps.filter { it.packageName !in prefs.hiddenPackages }
-        val alphaSorted = unhiddenApps.sortedBy { it.label.lowercase() }
-        val orderMap = prefs.gridAppOrder.withIndex().associate { it.value to it.index }
-        val visibleAppsAZ = unhiddenApps.sortedWith(
-            compareBy<InstalledApp> { orderMap[it.packageName] ?: Int.MAX_VALUE }
-                .thenBy { it.label.lowercase() }
-        )
+        // Everything outside the dock is always A-Z; only the dock keeps a custom order.
+        val visibleAppsAZ = unhiddenApps.sortedBy { it.label.lowercase() }
 
         val hiddenApps = allApps
             .filter { it.packageName in prefs.hiddenPackages }
@@ -301,6 +293,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     )
 
     init {
+        // A blank remote URL shows nothing; fall back to the wallpaper plugin that was selected.
+        viewModelScope.launch {
+            prefsRepository.preferencesFlow.collect { prefs ->
+                if (prefs.wallpaperSource == WallpaperSource.REMOTE_URL &&
+                    prefs.remoteWallpaperUrl.isBlank() &&
+                    !prefs.selectedPluginPackage.isNullOrBlank()
+                ) {
+                    prefsRepository.setWallpaperSource(WallpaperSource.PLUGIN)
+                }
+            }
+        }
+
         refreshApps()
         refreshDefaultHomeStatus()
         refreshTvInputs()
@@ -322,6 +326,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     if (source == WallpaperSource.PLUGIN && !pkg.isNullOrBlank()) {
                         if (loadedPluginPackage.value != pkg || pluginWallpapers.value.isEmpty()) {
                             val cached = tvWallpaperRepo.getCachedPluginWallpapers(pkg)
+                                .sortedBy { rankWallpaperUri(it.uri) }
                             if (cached.isNotEmpty()) {
                                 loadedPluginPackage.value = pkg
                                 pluginWallpapers.value = cached
@@ -350,23 +355,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Automatically fetch weather when manual city changes or on startup if location granted
+        // Weather updates automatically on startup and whenever the manual city changes.
+        // No location permission needed: the repository falls back to IP geolocation.
         viewModelScope.launch {
             prefsRepository.preferencesFlow
-                .combine(hasLocationPermission) { prefs, hasPerm -> prefs.manualWeatherCity to hasPerm }
+                .map { it.manualWeatherCity }
                 .distinctUntilChanged()
-                .collect { (city, hasPerm) ->
-                    if (city.isNotBlank() || hasPerm) {
-                        fetchWeatherForCity(city)
-                    }
-                }
+                .collect { city -> fetchWeatherForCity(city) }
         }
 
-        // Periodically refresh local weather in the background every 30 minutes
+        viewModelScope.launch {
+            if (prefsRepository.preferencesFlow.first().wallpaperSource == WallpaperSource.UNSPLASH) {
+                refreshUnsplashWallpaper()
+            }
+        }
+
+        // Periodically refresh local weather and Unsplash wallpaper every 30 minutes
         viewModelScope.launch {
             while (true) {
                 delay(30 * 60_000L)
                 refreshWeather()
+                if (prefsRepository.preferencesFlow.first().wallpaperSource == WallpaperSource.UNSPLASH) {
+                    refreshUnsplashWallpaper()
+                }
             }
         }
     }
@@ -411,10 +422,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshWeather() {
         val manualCity = uiState.value.preferences.manualWeatherCity
-        hasLocationPermission.value = weatherRepo.hasLocationPermission()
-        if (manualCity.isNotBlank() || hasLocationPermission.value) {
-            viewModelScope.launch { fetchWeatherForCity(manualCity) }
-        }
+        viewModelScope.launch { fetchWeatherForCity(manualCity) }
     }
 
     private suspend fun fetchWeatherForCity(city: String) {
@@ -439,10 +447,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun useDeviceLocationForWeather() {
         viewModelScope.launch {
             prefsRepository.setManualWeatherCity("")
-            hasLocationPermission.value = weatherRepo.hasLocationPermission()
-            if (hasLocationPermission.value) {
-                fetchWeatherForCity("")
-            }
+            fetchWeatherForCity("")
         }
     }
 
@@ -551,14 +556,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepository.toggleDockPin(packageName, activeSlots) }
     }
 
-    fun moveDockApp(packageName: String, delta: Int) {
-        viewModelScope.launch { prefsRepository.moveDockApp(packageName, delta) }
-    }
-
-    fun moveGridApp(packageName: String, delta: Int) {
+    /**
+     * Moves an app by [delta] positions in the combined dock + A-Z layout, so a card can cross
+     * between the dock row and the app grid. Only the dock order is persisted; the A-Z grid is
+     * always sorted alphabetically.
+     */
+    fun moveAppAcrossLayout(packageName: String, delta: Int) {
         viewModelScope.launch {
-            val allVisible = uiState.value.allVisibleAppsAZ.map { it.packageName }
-            prefsRepository.moveGridApp(packageName, delta, allVisible)
+            val state = uiState.value
+            val dockSlots = state.preferences.gridColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+            val dock = state.dockApps.map { it.packageName }
+            val combined = (dock + state.remainingAppsAZ.map { it.packageName }).toMutableList()
+            val index = combined.indexOf(packageName)
+            if (index == -1) return@launch
+            val target = (index + delta).coerceIn(0, combined.lastIndex)
+            if (target == index) return@launch
+            val dockSize = dock.size.coerceIn(0, dockSlots)
+            // Moves that stay inside the A-Z grid change nothing: it is always alphabetical.
+            if (index >= dockSize && target >= dockSize) return@launch
+            combined.removeAt(index)
+            combined.add(target, packageName)
+            prefsRepository.setDockOrder(combined.take(dockSize))
         }
     }
 
@@ -575,10 +593,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepository.setGridColumns(columns) }
     }
 
+    fun refreshUnsplashWallpaper() {
+        viewModelScope.launch {
+            isResolvingWallpaper.value = true
+            wallpaperError.value = null
+            tvWallpaperRepo.fetchUnsplashWallpaperUrl()
+                .onSuccess { resolvedRemoteBackdropUrl.value = it }
+                .onFailure { wallpaperError.value = it.message ?: "Could not load Unsplash photo" }
+            isResolvingWallpaper.value = false
+        }
+    }
+
     fun setWallpaperSource(source: WallpaperSource) {
         wallpaperError.value = null
         viewModelScope.launch {
             prefsRepository.setWallpaperSource(source)
+            if (source == WallpaperSource.UNSPLASH) {
+                refreshUnsplashWallpaper()
+            }
             if (source == WallpaperSource.PLUGIN) {
                 val plugins = tvWallpaperRepo.discoverWallpaperPlugins()
                 wallpaperPlugins.value = plugins
@@ -640,12 +672,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun nextPluginWallpaper() {
         val items = pluginWallpapers.value
         if (items.isNotEmpty()) {
-            pluginWallpaperIndex.value = (pluginWallpaperIndex.value + 1) % items.size
+            var idx = pluginWallpaperIndex.value
+            repeat(items.size) {
+                idx = (idx + 1) % items.size
+                if (items[idx].uri !in failedWallpaperUris) {
+                    pluginWallpaperIndex.value = idx
+                    return
+                }
+            }
         } else {
             val selectedPkg = uiState.value.preferences.selectedPluginPackage
             val plugin = wallpaperPlugins.value.firstOrNull { it.packageName == selectedPkg } ?: return
             viewModelScope.launch { loadPluginWallpapers(plugin) }
         }
+    }
+
+    /** Called when a video cannot load (e.g. the TV's trust store rejects its TLS certificate). */
+    fun onWallpaperVideoError(uri: String) {
+        failedWallpaperUris.add(uri)
+        nextPluginWallpaper()
+    }
+
+    // On this TV Apple assets fail TLS and 4K HEVC fails to decode; AVC mp4 starts first.
+    private fun rankWallpaperUri(uri: String): Int = when {
+        uri.contains("sylvan.apple.com") -> 3
+        uri.substringBefore('?').endsWith(".mp4", ignoreCase = true) -> 0
+        uri.contains("github") -> 2
+        else -> 1
     }
 
     private suspend fun loadPluginWallpapers(plugin: WallpaperPluginInfo) {
@@ -654,9 +707,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         wallpaperError.value = null
 
         val switchingPlugin = loadedPluginPackage.value != plugin.packageName
+        if (switchingPlugin) failedWallpaperUris.clear()
         loadedPluginPackage.value = plugin.packageName
 
         val cached = tvWallpaperRepo.getCachedPluginWallpapers(plugin.packageName)
+            .sortedBy { rankWallpaperUri(it.uri) }
         if (cached.isNotEmpty() && (switchingPlugin || pluginWallpapers.value.isEmpty())) {
             pluginWallpapers.value = cached
             pluginWallpaperIndex.value = 0
@@ -666,7 +721,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         try {
             val result = tvWallpaperRepo.fetchPluginWallpapers(plugin)
-            result.onSuccess { items ->
+            result.onSuccess { rawItems ->
+                val items = rawItems.sortedBy { rankWallpaperUri(it.uri) }
                 val currentActiveUri = if (!switchingPlugin) {
                     pluginWallpapers.value.getOrNull(pluginWallpaperIndex.value.coerceAtLeast(0))?.uri
                 } else {

@@ -24,7 +24,6 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val DOCK_ORDERED = stringPreferencesKey("pinned_ordered")
-        val GRID_ORDERED = stringPreferencesKey("grid_ordered")
         val HIDDEN_SET = stringSetPreferencesKey("hidden_set")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val WALLPAPER_SOURCE = stringPreferencesKey("wallpaper_source")
@@ -46,7 +45,6 @@ class LauncherPreferencesRepository(private val context: Context) {
             .coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
         LauncherPreferences(
             dockPackages = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).take(MAX_DOCK_CARDS),
-            gridAppOrder = decodeOrderedList(prefs[Keys.GRID_ORDERED]),
             hiddenPackages = prefs[Keys.HIDDEN_SET] ?: emptySet(),
             gridColumns = gridCols,
             wallpaperSource = WallpaperSource.fromId(prefs[Keys.WALLPAPER_SOURCE]),
@@ -92,32 +90,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun moveDockApp(packageName: String, delta: Int) {
+    suspend fun setDockOrder(dockPackages: List<String>) {
         context.launcherDataStore.edit { prefs ->
-            val current = decodeOrderedList(prefs[Keys.DOCK_ORDERED]).take(MAX_DOCK_CARDS).toMutableList()
-            val index = current.indexOf(packageName)
-            if (index == -1) return@edit
-            val target = (index + delta).coerceIn(0, current.lastIndex)
-            if (target != index) {
-                current.removeAt(index)
-                current.add(target, packageName)
-                prefs[Keys.DOCK_ORDERED] = encodeOrderedList(current)
-            }
-        }
-    }
-
-    suspend fun moveGridApp(packageName: String, delta: Int, allVisiblePackages: List<String>) {
-        context.launcherDataStore.edit { prefs ->
-            val stored = decodeOrderedList(prefs[Keys.GRID_ORDERED]).toMutableList()
-            val current = (stored + (allVisiblePackages - stored)).toMutableList()
-            val index = current.indexOf(packageName)
-            if (index == -1) return@edit
-            val target = (index + delta).coerceIn(0, current.lastIndex)
-            if (target != index) {
-                current.removeAt(index)
-                current.add(target, packageName)
-                prefs[Keys.GRID_ORDERED] = encodeOrderedList(current)
-            }
+            prefs[Keys.DOCK_ORDERED] = encodeOrderedList(dockPackages.take(MAX_DOCK_CARDS))
+            prefs[Keys.HAS_INIT_DOCK] = true
         }
     }
 

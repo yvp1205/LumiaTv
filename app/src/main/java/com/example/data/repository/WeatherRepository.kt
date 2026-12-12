@@ -39,16 +39,7 @@ class WeatherRepository(private val context: Context) {
 
     suspend fun fetchWeather(manualCity: String): Result<WeatherInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val trimmedCity = manualCity.trim()
-            val (lat, lon, resolvedCity) = if (trimmedCity.isNotEmpty()) {
-                geocodeCityName(trimmedCity)
-            } else {
-                check(hasLocationPermission()) { "Location permission not granted" }
-                val location = obtainDeviceLocation()
-                    ?: throw IllegalStateException("Location unavailable. Set a manual city in Customize.")
-                val city = reverseGeocodeCity(location.latitude, location.longitude) ?: "Local"
-                Triple(location.latitude, location.longitude, city)
-            }
+            val (lat, lon, resolvedCity) = resolveLocation(manualCity.trim())
 
             val urlStr =
                 "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day&timezone=auto"
@@ -67,6 +58,38 @@ class WeatherRepository(private val context: Context) {
                 updatedAtMillis = System.currentTimeMillis(),
             )
         }
+    }
+
+    private suspend fun resolveLocation(trimmedCity: String): Triple<Double, Double, String> {
+        if (trimmedCity.isNotEmpty()) return geocodeCityName(trimmedCity)
+        if (hasLocationPermission()) {
+            val location = obtainDeviceLocation()
+            if (location != null) {
+                val city = reverseGeocodeCity(location.latitude, location.longitude) ?: "Local"
+                return Triple(location.latitude, location.longitude, city)
+            }
+        }
+        // No permission or no GPS fix: infer the city from public IP so weather works unattended.
+        return ipGeolocate()
+    }
+
+    private fun ipGeolocate(): Triple<Double, Double, String> {
+        runCatching {
+            val json = httpGetJson("https://ipapi.co/json/")
+            val lat = json.optDouble("latitude", Double.NaN)
+            val lon = json.optDouble("longitude", Double.NaN)
+            if (!lat.isNaN() && !lon.isNaN()) {
+                return Triple(lat, lon, json.optString("city", "").ifBlank { "Local" })
+            }
+        }
+        val json = httpGetJson("https://ipinfo.io/json")
+        val parts = json.optString("loc", "").split(",")
+        check(parts.size == 2) { "IP location unavailable" }
+        return Triple(
+            parts[0].toDouble(),
+            parts[1].toDouble(),
+            json.optString("city", "").ifBlank { "Local" },
+        )
     }
 
     private fun geocodeCityName(city: String): Triple<Double, Double, String> {

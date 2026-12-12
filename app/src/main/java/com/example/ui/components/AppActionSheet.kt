@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,23 +18,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,14 +65,11 @@ import com.example.data.model.MAX_DOCK_CARDS
 fun AppActionDialog(
     app: InstalledApp,
     isInDock: Boolean,
-    dockIndex: Int,
     dockCount: Int,
-    gridColumns: Int = 6,
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
+    onMove: () -> Unit,
     onToggleDockPin: () -> Unit,
-    onMoveInDock: (Int) -> Unit,
-    onMoveInGrid: (Int) -> Unit = {},
     onHide: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit,
@@ -85,9 +77,9 @@ fun AppActionDialog(
     val dialogOpenedAt = remember(app.packageName) { SystemClock.uptimeMillis() }
     var sawFreshKeyDown by remember(app.packageName) { mutableStateOf(false) }
 
-    val launchFocusRequester = remember { FocusRequester() }
+    val firstActionFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        runCatching { launchFocusRequester.requestFocus() }
+        runCatching { firstActionFocusRequester.requestFocus() }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -109,35 +101,6 @@ fun AppActionDialog(
                         val elapsed = SystemClock.uptimeMillis() - dialogOpenedAt
                         if (elapsed < 220L) {
                             return@onPreviewKeyEvent true
-                        }
-                        if (isInDock) {
-                            if (key == Key.DirectionLeft) {
-                                onMoveInDock(-1)
-                                return@onPreviewKeyEvent true
-                            } else if (key == Key.DirectionRight) {
-                                onMoveInDock(1)
-                                return@onPreviewKeyEvent true
-                            }
-                        } else {
-                            when (key) {
-                                Key.DirectionLeft -> {
-                                    onMoveInGrid(-1)
-                                    return@onPreviewKeyEvent true
-                                }
-                                Key.DirectionRight -> {
-                                    onMoveInGrid(1)
-                                    return@onPreviewKeyEvent true
-                                }
-                                Key.DirectionUp -> {
-                                    onMoveInGrid(-gridColumns)
-                                    return@onPreviewKeyEvent true
-                                }
-                                Key.DirectionDown -> {
-                                    onMoveInGrid(gridColumns)
-                                    return@onPreviewKeyEvent true
-                                }
-                                else -> Unit
-                            }
                         }
                     }
 
@@ -236,163 +199,51 @@ fun AppActionDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onLaunch()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .focusRequester(launchFocusRequester)
-                            .testTag("action_launch"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource(R.string.action_launch))
-                    }
-
-                    OutlinedButton(
-                        onClick = onToggleDockPin,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("action_toggle_pin"),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isInDock) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = if (isInDock) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(
-                                when {
-                                    isInDock -> R.string.action_unpin
-                                    dockCount >= MAX_DOCK_CARDS -> R.string.action_replace_dock
-                                    else -> R.string.action_pin
-                                }
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                if (isInDock && dockCount > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { onMoveInDock(-1) },
-                            enabled = dockIndex > 0,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("action_move_left"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.action_move_left))
-                        }
-                        OutlinedButton(
-                            onClick = { onMoveInDock(1) },
-                            enabled = dockIndex in 0 until (dockCount - 1),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("action_move_right"),
-                        ) {
-                            Text(stringResource(R.string.action_move_right))
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                } else if (!isInDock) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { onMoveInGrid(-1) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("action_grid_move_left"),
-                            ) {
-                                Text("Move Left")
-                            }
-                            OutlinedButton(
-                                onClick = { onMoveInGrid(1) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("action_grid_move_right"),
-                            ) {
-                                Text("Move Right")
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = { onMoveInGrid(-gridColumns) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("action_grid_move_up"),
-                            ) {
-                                Text("Move Up")
-                            }
-                            OutlinedButton(
-                                onClick = { onMoveInGrid(gridColumns) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("action_grid_move_down"),
-                            ) {
-                                Text("Move Down")
-                            }
-                        }
-                    }
-                }
-
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
+                // Move only makes sense for dock cards; the A-Z grid below the dock stays sorted.
+                if (isInDock) {
+                    ActionMenuRow(
+                        icon = Icons.Rounded.OpenWith,
+                        label = stringResource(R.string.action_move),
+                        onClick = onMove,
+                        modifier = Modifier
+                            .focusRequester(firstActionFocusRequester)
+                            .testTag("action_move"),
+                    )
+                }
                 ActionMenuRow(
                     icon = Icons.Rounded.Info,
                     label = stringResource(R.string.action_app_info),
                     onClick = onAppInfo,
-                    modifier = Modifier.testTag("action_app_info"),
+                    modifier = if (isInDock) {
+                        Modifier.testTag("action_app_info")
+                    } else {
+                        Modifier
+                            .focusRequester(firstActionFocusRequester)
+                            .testTag("action_app_info")
+                    },
+                )
+                ActionMenuRow(
+                    icon = if (isInDock) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    label = stringResource(
+                        when {
+                            isInDock -> R.string.action_unpin
+                            dockCount >= MAX_DOCK_CARDS -> R.string.action_replace_dock
+                            else -> R.string.action_pin
+                        }
+                    ),
+                    onClick = onToggleDockPin,
+                    modifier = Modifier.testTag("action_toggle_pin"),
+                )
+                ActionMenuRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = stringResource(R.string.action_select),
+                    onClick = {
+                        onDismiss()
+                        onLaunch()
+                    },
+                    modifier = Modifier.testTag("action_launch"),
                 )
                 ActionMenuRow(
                     icon = Icons.Rounded.VisibilityOff,

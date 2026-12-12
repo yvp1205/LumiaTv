@@ -4,12 +4,11 @@
     <string name="nav_search">Search</string>
     <string name="nav_customize">Customize</string>
     <string name="section_all_apps_az">All Apps (A–Z)</string>
-    <string name="action_launch">Open App</string>
+    <string name="action_move">Move</string>
+    <string name="action_select">Select</string>
     <string name="action_pin">Add to Top Dock</string>
     <string name="action_replace_dock">Replace Last in Dock</string>
     <string name="action_unpin">Remove from Top Dock</string>
-    <string name="action_move_left">Move Left in Dock</string>
-    <string name="action_move_right">Move Right in Dock</string>
     <string name="action_app_info">App Info</string>
     <string name="action_hide">Hide App</string>
     <string name="action_unhide">Show App</string>
@@ -48,6 +47,9 @@
     <string name="wallpaper_source_custom_image">Device Image</string>
     <string name="wallpaper_source_remote_url">Remote URL / Suite</string>
     <string name="wallpaper_source_plugin">3rd-Party Plugin</string>
+    <string name="wallpaper_source_unsplash">Unsplash</string>
+    <string name="wallpaper_unsplash_hint">Fresh scenic photo from Unsplash. Refreshes every 30 minutes.</string>
+    <string name="wallpaper_unsplash_next">New Photo</string>
     <string name="wallpaper_pick_image">Choose Image from Device</string>
     <string name="wallpaper_url_hint">Image URL or TV Background Suite endpoint</string>
     <string name="wallpaper_url_apply">Apply URL</string>
